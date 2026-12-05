@@ -252,18 +252,26 @@ export function createBoard(canvas) {
     terrain.style.height = `${canvas.clientHeight}px`;
     view.baseTile = Math.max(42, Math.min(78, Math.floor(Math.min(width / 16, height / 11))));
     view.tile = Math.max(28, Math.min(96, Math.round(view.baseTile * view.zoom)));
+    const cols = width / view.tile;
+    const rows = height / view.tile;
+    view.camX = clamp(view.camX, 0, Math.max(0, MAP_WIDTH - cols));
+    view.camY = clamp(view.camY, 0, Math.max(0, MAP_HEIGHT - rows));
     view.cacheKey = '';
   }
 
   function zoomBy(delta) {
     const prevTile = view.tile;
+    const minZoom = Math.max(0.65, 28 / view.baseTile);
+    const maxZoom = Math.min(1.45, 96 / view.baseTile);
+    const nextZoom = clamp(Math.round((view.zoom + delta) * 100) / 100, minZoom, maxZoom);
+    const nextTile = Math.max(28, Math.min(96, Math.round(view.baseTile * nextZoom)));
+    if (nextTile === prevTile) return false;
     const colsBefore = (canvas.clientWidth || 960) / prevTile;
     const rowsBefore = (canvas.clientHeight || 640) / prevTile;
     const centerX = view.camX + colsBefore / 2;
     const centerY = view.camY + rowsBefore / 2;
-    view.zoom = clamp(Math.round((view.zoom + delta) * 100) / 100, 0.65, 1.45);
-    view.tile = Math.max(28, Math.min(96, Math.round(view.baseTile * view.zoom)));
-    if (view.tile === prevTile) return false;
+    view.zoom = nextZoom;
+    view.tile = nextTile;
     glide = null;
     const colsAfter = (canvas.clientWidth || 960) / view.tile;
     const rowsAfter = (canvas.clientHeight || 640) / view.tile;
@@ -278,6 +286,7 @@ export function createBoard(canvas) {
     return {
       dpr,
       tile: view.tile * dpr,
+      baseTile: view.baseTile * dpr,
       camX: view.camX,
       camY: view.camY,
       cols: Math.ceil(canvas.width / Math.max(1, view.tile * dpr)) + 1,
@@ -1135,7 +1144,7 @@ function paintMarches(ctx, state, frame) {
 }
 
 function minimapBox(canvasWidth, frame) {
-  const scale = Math.max(3, Math.min(5, frame.tile * 0.09));
+  const scale = Math.max(3, Math.min(5, (frame.baseTile || frame.tile) * 0.09));
   const pad = 12 * frame.dpr;
   const width = MAP_WIDTH * scale;
   const height = MAP_HEIGHT * scale;

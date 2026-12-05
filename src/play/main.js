@@ -145,7 +145,7 @@ function boot() {
     }
   });
   canvas.addEventListener('wheel', (event) => {
-    if (!modal.hidden) return;
+    if (!modal.hidden || !event.deltaY) return;
     event.preventDefault();
     const delta = event.deltaY < 0 ? 0.15 : -0.15;
     if (board.zoomBy(delta)) paint();
@@ -901,11 +901,12 @@ function councilTab() {
       <div class="choice-list">
         ${Object.values(COFFER_ORDERS).map((order) => {
           const check = canIssueSunEdict(state, order.id);
-          const hint = !check.ok && coffers.ready && canAfford(state.factions.olundar.resources, order.cost) ? check.reason : (order.preview || order.text);
+          const showReason = !check.ok && coffers.ready && canAfford(state.factions.olundar.resources, order.cost);
+          const hint = showReason ? check.reason : (order.preview || order.text);
           return `
             <div class="choice-row">
               ${orderButton({ cmd: 'edict', attrs: `data-edict="${order.id}"`, name: order.name, cost: order.cost, enabled: check.ok })}
-              <small class="choice-hint${!check.ok && coffers.ready ? ' bad' : ''}">${escapeHtml(hint)}</small>
+              <small class="choice-hint${showReason ? ' bad' : ''}">${escapeHtml(hint)}</small>
             </div>
           `;
         }).join('')}
@@ -1116,9 +1117,10 @@ function armOrAttack(selected, target, targetType, tile, pointerType) {
       touchInspect = false;
       armedStrike = { unitId: selected.id, targetType, targetId: target.id, x: tile.x, y: tile.y };
       hover = { x: tile.x, y: tile.y };
+      tab = 'field';
       playAudioCue('select');
+      renderDock();
       paint();
-      renderGlance();
       return;
     }
   }
@@ -1263,6 +1265,7 @@ function run(command, options = {}) {
   notice(text, result?.ok === false ? 'bad' : 'good');
   const focus = state.units.find((unit) => unit.id === state.selectedUnitId) || state.buildings.find((building) => building.id === state.selectedBuildingId);
   if (focus) board.ensureVisible(focus.x, focus.y);
+  if (state.status !== 'playing') tab = 'field';
   paint();
   renderChrome();
   return result;
@@ -1588,6 +1591,7 @@ function requestEndTurn() {
     playAudioCue('warning');
     notice(owingPhrase() || warnings[0], 'info');
     renderChrome();
+    paint();
     return;
   }
   const before = state.units.map((unit) => ({ id: unit.id, x: unit.x, y: unit.y, type: unit.type, faction: unit.faction }));

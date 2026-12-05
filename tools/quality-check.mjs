@@ -2344,6 +2344,16 @@ check('War Coffers trial orders are off by default, match combat forecasts, and 
   assert(JSON.stringify(roundTrip.trials) === JSON.stringify(['coffers']), 'War Coffers trial must survive save/load round-trip.');
 });
 
+check('Round 6 UI focus, zoom cap, wheel guard, and steady minimap invariants hold', () => {
+  const playJs = readProjectFile('src/play/main.js');
+  assert(playJs.includes('if (!modal.hidden || !event.deltaY) return;'), 'Horizontal wheel events must not trigger map zoom.');
+  assert(/function armOrAttack[\s\S]*?tab = 'field';[\s\S]*?renderDock\(\);/.test(playJs), 'Touch strike preview must switch to Field tab so damage forecast is visible.');
+  assert(/function run\([\s\S]*?if \(state\.status !== 'playing'\) tab = 'field';/.test(playJs), 'Winning via a player command must switch to Field tab to show the recap card.');
+  const boardJs = readProjectFile('src/play/board.js');
+  assert(boardJs.includes('const maxZoom = Math.min(1.45, 96 / view.baseTile);'), 'zoomBy must not push view.zoom past the 96px tile cap.');
+  assert(boardJs.includes('(frame.baseTile || frame.tile) * 0.09'), 'Minimap scale must stay steady across zoom steps.');
+});
+
 for (const { name, fn } of checks) {
   try {
     fn();

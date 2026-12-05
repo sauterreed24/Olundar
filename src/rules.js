@@ -3005,37 +3005,44 @@ function searchFrom(state, unit, maxCost = Infinity, options = {}, targetKey = n
   const { buf, stamp, pooled } = acquirePathScratch(oneShot);
   const { occStamp, workStamp, blocked, costs, cameFrom, reachedStamp, settledStamp } = buf;
   let { heapKey, heapCost, heapSeq } = buf;
-  const tiles = state.map.tiles;
-  const unitFaction = unit.faction;
-  const ignoreUnits = Boolean(options.ignoreUnits);
-  const passFriendly = Boolean(options.passFriendly);
+  let def;
+  try {
+    const unitFaction = unit.faction;
+    const ignoreUnits = Boolean(options.ignoreUnits);
+    const passFriendly = Boolean(options.passFriendly);
 
-  // Stamp first building and first unit per cell, matching buildingAt/unitAt semantics.
-  for (let i = 0; i < state.buildings.length; i += 1) {
-    const building = state.buildings[i];
-    if (!inBounds(building.x, building.y)) continue;
-    const at = idx(building.x, building.y);
-    if (workStamp[at] !== stamp) {
-      workStamp[at] = stamp;
-      blocked[at] = isEnemy(state, unitFaction, building.faction) ? 1 : 0;
+    // Stamp first building and first unit per cell, matching buildingAt/unitAt semantics.
+    for (let i = 0; i < state.buildings.length; i += 1) {
+      const building = state.buildings[i];
+      if (!inBounds(building.x, building.y)) continue;
+      const at = idx(building.x, building.y);
+      if (workStamp[at] !== stamp) {
+        workStamp[at] = stamp;
+        blocked[at] = isEnemy(state, unitFaction, building.faction) ? 1 : 0;
+      }
     }
-  }
-  if (!ignoreUnits) {
-    for (let i = 0; i < state.units.length; i += 1) {
-      const other = state.units[i];
-      if (!inBounds(other.x, other.y)) continue;
-      const at = idx(other.x, other.y);
-      if (occStamp[at] !== stamp) {
-        occStamp[at] = stamp;
-        if (workStamp[at] !== stamp) blocked[at] = 0;
-        if (other.id !== unit.id && !(passFriendly && other.faction === unitFaction)) {
-          blocked[at] = 1;
+    if (!ignoreUnits) {
+      for (let i = 0; i < state.units.length; i += 1) {
+        const other = state.units[i];
+        if (!inBounds(other.x, other.y)) continue;
+        const at = idx(other.x, other.y);
+        if (occStamp[at] !== stamp) {
+          occStamp[at] = stamp;
+          if (workStamp[at] !== stamp) blocked[at] = 0;
+          if (other.id !== unit.id && !(passFriendly && other.faction === unitFaction)) {
+            blocked[at] = 1;
+          }
         }
       }
     }
-  }
 
-  const def = getUnitDef(unit);
+    def = getUnitDef(unit);
+    if (!def) throw new Error(`Unknown unit type: ${unit.type}`);
+  } catch (error) {
+    if (pooled) PATH_POOL.inUse = false;
+    throw error;
+  }
+  const tiles = state.map.tiles;
   const isRecon = def.tags.includes('recon');
   const isMounted = def.tags.includes('mounted');
   const isLiving = def.faction !== 'dead';
