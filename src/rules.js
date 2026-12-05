@@ -2941,126 +2941,227 @@ function canCrossGround(state, unit, x, y) {
   return !(building && isEnemy(state, unit.faction, building.faction));
 }
 
+const PATH_CELLS = MAP_WIDTH * MAP_HEIGHT;
+const PATH_POOL = {
+  inUse: false,
+  stamp: 0,
+  occStamp: new Int32Array(PATH_CELLS),
+  workStamp: new Int32Array(PATH_CELLS),
+  blocked: new Uint8Array(PATH_CELLS),
+  costs: new Float64Array(PATH_CELLS),
+  cameFrom: new Int32Array(PATH_CELLS),
+  reachedStamp: new Int32Array(PATH_CELLS),
+  settledStamp: new Int32Array(PATH_CELLS),
+  heapKey: new Int32Array(PATH_CELLS * 4),
+  heapCost: new Float64Array(PATH_CELLS * 4),
+  heapSeq: new Int32Array(PATH_CELLS * 4)
+};
+
+function acquirePathScratch(oneShot) {
+  if (oneShot && !PATH_POOL.inUse) {
+    PATH_POOL.inUse = true;
+    PATH_POOL.stamp += 1;
+    if (PATH_POOL.stamp >= 0x7ffffff0) {
+      PATH_POOL.occStamp.fill(0);
+      PATH_POOL.workStamp.fill(0);
+      PATH_POOL.reachedStamp.fill(0);
+      PATH_POOL.settledStamp.fill(0);
+      PATH_POOL.stamp = 1;
+    }
+    return { buf: PATH_POOL, stamp: PATH_POOL.stamp, pooled: true };
+  }
+  return {
+    buf: {
+      occStamp: new Int32Array(PATH_CELLS),
+      workStamp: new Int32Array(PATH_CELLS),
+      blocked: new Uint8Array(PATH_CELLS),
+      costs: new Float64Array(PATH_CELLS),
+      cameFrom: new Int32Array(PATH_CELLS),
+      reachedStamp: new Int32Array(PATH_CELLS),
+      settledStamp: new Int32Array(PATH_CELLS),
+      heapKey: new Int32Array(PATH_CELLS * 4),
+      heapCost: new Float64Array(PATH_CELLS * 4),
+      heapSeq: new Int32Array(PATH_CELLS * 4)
+    },
+    stamp: 1,
+    pooled: false
+  };
+}
+
 export function findPath(state, unit, tx, ty, maxCost = Infinity, options = {}) {
   if (!inBounds(tx, ty)) return null;
   if (!options.ignoreUnits && !canEnter(state, unit, tx, ty) && !(unit.x === tx && unit.y === ty)) return null;
-  const search = searchFrom(state, unit, maxCost, options, idx(tx, ty));
-  return search.route(tx, ty);
+  const search = searchFrom(state, unit, maxCost, options, idx(tx, ty), true);
+  try {
+    return search.route(tx, ty);
+  } finally {
+    search.release();
+  }
 }
 
 // Cheapest routes from a unit to every tile it can reach (or until `targetKey` is
 // settled). Used by findPath and by AI hosts that weigh several destinations at once.
-function searchFrom(state, unit, maxCost = Infinity, options = {}, targetKey = null) {
-  // One index of who stands where per search, instead of scanning every unit and
-  // work for every tile the search touches. First match wins, as in unitAt/buildingAt.
-  const cells = MAP_WIDTH * MAP_HEIGHT;
-  const occupant = new Array(cells);
-  for (const other of state.units) {
-    if (!inBounds(other.x, other.y)) continue;
-    const at = idx(other.x, other.y);
-    if (!occupant[at]) occupant[at] = other;
-  }
-  const work = new Array(cells);
-  for (const building of state.buildings) {
+function searchFrom(state, unit, maxCost = Infinity, options = {}, targetKey = null, oneShot = false) {
+  const { buf, stamp, pooled } = acquirePathScratch(oneShot);
+  const { occStamp, workStamp, blocked, costs, cameFrom, reachedStamp, settledStamp } = buf;
+  let { heapKey, heapCost, heapSeq } = buf;
+  const tiles = state.map.tiles;
+  const unitFaction = unit.faction;
+  const ignoreUnits = Boolean(options.ignoreUnits);
+  const passFriendly = Boolean(options.passFriendly);
+
+  // Stamp first building and first unit per cell, matching buildingAt/unitAt semantics.
+  for (let i = 0; i < state.buildings.length; i += 1) {
+    const building = state.buildings[i];
     if (!inBounds(building.x, building.y)) continue;
     const at = idx(building.x, building.y);
-    if (!work[at]) work[at] = building;
+    if (workStamp[at] !== stamp) {
+      workStamp[at] = stamp;
+      blocked[at] = isEnemy(state, unitFaction, building.faction) ? 1 : 0;
+    }
   }
-  const passable = (x, y) => {
-    const tile = tileAt(state, x, y);
-    if (!tile || !TERRAIN[tile.terrain].passable) return false;
-    const at = idx(x, y);
-    const building = work[at];
-    if (building && isEnemy(state, unit.faction, building.faction)) return false;
-    if (options.ignoreUnits) return true;
-    const other = occupant[at];
-    if (!other || other.id === unit.id) return true;
-    return Boolean(options.passFriendly && other.faction === unit.faction);
-  };
+  if (!ignoreUnits) {
+    for (let i = 0; i < state.units.length; i += 1) {
+      const other = state.units[i];
+      if (!inBounds(other.x, other.y)) continue;
+      const at = idx(other.x, other.y);
+      if (occStamp[at] !== stamp) {
+        occStamp[at] = stamp;
+        if (workStamp[at] !== stamp) blocked[at] = 0;
+        if (other.id !== unit.id && !(passFriendly && other.faction === unitFaction)) {
+          blocked[at] = 1;
+        }
+      }
+    }
+  }
+
+  const def = getUnitDef(unit);
+  const isRecon = def.tags.includes('recon');
+  const isMounted = def.tags.includes('mounted');
+  const isLiving = def.faction !== 'dead';
+
   const startKey = idx(unit.x, unit.y);
-  const costs = new Float64Array(cells).fill(Infinity);
-  const cameFrom = new Int32Array(cells);
-  // Reached separately from cost: a step onto impassable ground costs Infinity yet
-  // still counts as reached, as it always has.
-  const reached = new Uint8Array(cells);
   costs[startKey] = 0;
-  reached[startKey] = 1;
+  reachedStamp[startKey] = stamp;
+
   // Binary heap ordered by cost, then by push order, so ties resolve exactly as the
-  // old sorted-array frontier did.
-  const heap = [];
+  // reference Dijkstra frontier does.
+  let heapSize = 0;
   let seq = 0;
-  const before = (a, b) => a.cost < b.cost || (a.cost === b.cost && a.seq < b.seq);
-  const push = (item) => {
-    heap.push(item);
-    let i = heap.length - 1;
+  const push = (key, cost) => {
+    if (heapSize >= heapKey.length) {
+      const nextLen = heapKey.length * 2;
+      const nk = new Int32Array(nextLen); nk.set(heapKey); heapKey = buf.heapKey = nk;
+      const nc = new Float64Array(nextLen); nc.set(heapCost); heapCost = buf.heapCost = nc;
+      const ns = new Int32Array(nextLen); ns.set(heapSeq); heapSeq = buf.heapSeq = ns;
+    }
+    let i = heapSize;
+    heapSize += 1;
+    const mySeq = seq;
+    seq += 1;
     while (i > 0) {
       const parent = (i - 1) >> 1;
-      if (!before(heap[i], heap[parent])) break;
-      [heap[i], heap[parent]] = [heap[parent], heap[i]];
+      const pc = heapCost[parent];
+      if (pc < cost || (pc === cost && heapSeq[parent] < mySeq)) break;
+      heapKey[i] = heapKey[parent];
+      heapCost[i] = pc;
+      heapSeq[i] = heapSeq[parent];
       i = parent;
     }
+    heapKey[i] = key;
+    heapCost[i] = cost;
+    heapSeq[i] = mySeq;
   };
-  const pop = () => {
-    const top = heap[0];
-    const last = heap.pop();
-    if (heap.length) {
-      heap[0] = last;
+
+  push(startKey, 0);
+
+  const tryNeighbor = (currentKey, currentRoad, currentCost, nKey) => {
+    const tile = tiles[nKey];
+    const terrain = tile ? TERRAIN[tile.terrain] : null;
+    const cellBlocked = !terrain || !terrain.passable || ((workStamp[nKey] === stamp || occStamp[nKey] === stamp) && blocked[nKey] === 1);
+    if (cellBlocked && nKey !== targetKey) return;
+    let rawCost = Infinity;
+    if (terrain && terrain.passable) {
+      rawCost = tile.road && currentRoad ? 1 : terrain.move;
+      if (isRecon && (tile.terrain === 'forest' || tile.terrain === 'marsh')) rawCost = rawCost > 1 ? rawCost - 1 : 1;
+      if (isMounted && tile.terrain === 'marsh') rawCost += 1;
+      if (tile.terrain === 'blight' && isLiving) rawCost += 1;
+    }
+    const step = rawCost < maxCost ? rawCost : maxCost;
+    const nextCost = currentCost + step;
+    if (nextCost > maxCost) return;
+    if (reachedStamp[nKey] !== stamp || nextCost < costs[nKey]) {
+      reachedStamp[nKey] = stamp;
+      costs[nKey] = nextCost;
+      cameFrom[nKey] = currentKey;
+      push(nKey, nextCost);
+    }
+  };
+
+  // Lazy expansion: settles tiles in exact cost+seq order until goalKey is settled.
+  const expandNext = () => {
+    const currentKey = heapKey[0];
+    const currentCost = heapCost[0];
+    heapSize -= 1;
+    if (heapSize > 0) {
+      const lastKey = heapKey[heapSize];
+      const lastCost = heapCost[heapSize];
+      const lastSeq = heapSeq[heapSize];
       let i = 0;
       for (;;) {
-        const l = 2 * i + 1;
+        const l = (i << 1) + 1;
+        if (l >= heapSize) break;
         const r = l + 1;
-        let m = i;
-        if (l < heap.length && before(heap[l], heap[m])) m = l;
-        if (r < heap.length && before(heap[r], heap[m])) m = r;
-        if (m === i) break;
-        [heap[i], heap[m]] = [heap[m], heap[i]];
+        let m = l;
+        if (r < heapSize) {
+          const rc = heapCost[r];
+          const lc = heapCost[l];
+          if (rc < lc || (rc === lc && heapSeq[r] < heapSeq[l])) m = r;
+        }
+        const mc = heapCost[m];
+        if (lastCost < mc || (lastCost === mc && lastSeq < heapSeq[m])) break;
+        heapKey[i] = heapKey[m];
+        heapCost[i] = mc;
+        heapSeq[i] = heapSeq[m];
         i = m;
       }
+      heapKey[i] = lastKey;
+      heapCost[i] = lastCost;
+      heapSeq[i] = lastSeq;
     }
-    return top;
+    if (currentCost > costs[currentKey]) return;
+    settledStamp[currentKey] = stamp;
+    const currentRoad = Boolean(tiles[currentKey]?.road);
+    const cx = currentKey % MAP_WIDTH;
+    const cy = (currentKey - cx) / MAP_WIDTH;
+    // Exact neighbors4 order: (x+1,y), (x-1,y), (x,y+1), (x,y-1).
+    if (cx + 1 < MAP_WIDTH) tryNeighbor(currentKey, currentRoad, currentCost, currentKey + 1);
+    if (cx > 0) tryNeighbor(currentKey, currentRoad, currentCost, currentKey - 1);
+    if (cy + 1 < MAP_HEIGHT) tryNeighbor(currentKey, currentRoad, currentCost, currentKey + MAP_WIDTH);
+    if (cy > 0) tryNeighbor(currentKey, currentRoad, currentCost, currentKey - MAP_WIDTH);
   };
-  push({ x: unit.x, y: unit.y, cost: 0, seq: seq++ });
-  // The search is lazy: route() expands tiles in cost order only until the tile it
-  // was asked for is settled, and a later route() resumes where it stopped. Pop
-  // order never depends on where it paused, so every route is the one a full
-  // search would give, and a marcher whose goal is near skips the rest of the map.
-  const settled = new Uint8Array(cells);
-  const expandNext = () => {
-    const current = pop();
-    const currentKey = idx(current.x, current.y);
-    // A stale entry was beaten by a cheaper one already expanded.
-    if (current.cost > costs[currentKey]) return;
-    settled[currentKey] = 1;
-    for (const n of neighbors4(current.x, current.y)) {
-      if (!passable(n.x, n.y) && !(targetKey !== null && inBounds(n.x, n.y) && idx(n.x, n.y) === targetKey)) continue;
-      // A company can always take one step onto passable ground by spending its whole march.
-      const step = Math.min(moveCostFor(state, unit, n.x, n.y, current), maxCost);
-      const nextCost = current.cost + step;
-      if (nextCost > maxCost) continue;
-      const key = idx(n.x, n.y);
-      if (!reached[key] || nextCost < costs[key]) {
-        reached[key] = 1;
-        costs[key] = nextCost;
-        cameFrom[key] = currentKey;
-        push({ x: n.x, y: n.y, cost: nextCost, seq: seq++ });
-      }
-    }
-  };
+
+  let released = false;
   return {
     route(tx, ty) {
       if (!inBounds(tx, ty)) return null;
       const goalKey = idx(tx, ty);
-      while (!settled[goalKey] && heap.length) expandNext();
-      if (!reached[goalKey]) return null;
+      while (settledStamp[goalKey] !== stamp && heapSize > 0) expandNext();
+      if (reachedStamp[goalKey] !== stamp) return null;
       const path = [];
       let key = goalKey;
-      // The guard only matters for malformed coordinates; a real chain is shorter.
-      for (let guard = 0; key !== startKey && guard < cells; guard += 1) {
+      for (let guard = 0; key !== startKey && guard < PATH_CELLS; guard += 1) {
         path.push(key);
         key = cameFrom[key];
       }
       path.reverse();
       return { cost: costs[goalKey], path };
+    },
+    release() {
+      if (pooled && !released) {
+        released = true;
+        PATH_POOL.inUse = false;
+      }
     }
   };
 }
@@ -4963,24 +5064,28 @@ function approachRoute(state, unit, tx, ty, goal) {
   // One search through friendly ranks answers the goal and every fallback approach.
   let friendly = null;
   const routeTo = (x, y) => {
-    friendly = friendly || searchFrom(state, unit, Infinity, { passFriendly: true });
+    friendly = friendly || searchFrom(state, unit, Infinity, { passFriendly: true }, null, true);
     return friendly.route(x, y);
   };
-  const first = canEnter(state, unit, goal.x, goal.y) ? routeTo(goal.x, goal.y) : null;
-  if (first) return first;
-  const candidates = [];
-  for (let y = ty - 3; y <= ty + 3; y += 1) {
-    for (let x = tx - 3; x <= tx + 3; x += 1) {
-      const ring = manhattan(x, y, tx, ty);
-      if (!inBounds(x, y) || ring < 1 || ring > 3 || (x === goal.x && y === goal.y)) continue;
-      if (!canEnter(state, unit, x, y)) continue;
-      candidates.push({ x, y, ring, dist: manhattan(unit.x, unit.y, x, y) });
+  try {
+    const first = canEnter(state, unit, goal.x, goal.y) ? routeTo(goal.x, goal.y) : null;
+    if (first) return first;
+    const candidates = [];
+    for (let y = ty - 3; y <= ty + 3; y += 1) {
+      for (let x = tx - 3; x <= tx + 3; x += 1) {
+        const ring = manhattan(x, y, tx, ty);
+        if (!inBounds(x, y) || ring < 1 || ring > 3 || (x === goal.x && y === goal.y)) continue;
+        if (!canEnter(state, unit, x, y)) continue;
+        candidates.push({ x, y, ring, dist: manhattan(unit.x, unit.y, x, y) });
+      }
     }
-  }
-  candidates.sort((a, b) => a.ring - b.ring || a.dist - b.dist);
-  for (const candidate of candidates.slice(0, 8)) {
-    const route = routeTo(candidate.x, candidate.y);
-    if (route) return route;
+    candidates.sort((a, b) => a.ring - b.ring || a.dist - b.dist);
+    for (const candidate of candidates.slice(0, 8)) {
+      const route = routeTo(candidate.x, candidate.y);
+      if (route) return route;
+    }
+  } finally {
+    friendly?.release();
   }
   // Every approach is held: plan over the ground alone and press as far as it opens.
   return findPath(state, unit, tx, ty, Infinity, { ignoreUnits: true });
