@@ -15,6 +15,7 @@ export {
   setBusVolume,
   setAudioEnabled,
   toggleAudio,
+  audioCueForCommand,
   playAudioCue,
   updateAmbientTileSound,
   updateDynamicMusic,

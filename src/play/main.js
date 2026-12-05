@@ -29,6 +29,7 @@ import {
   isEnemy,
   getAftermathMissions,
   getCrisisCouncil,
+  getDeadwalkerCampaign,
   getDiplomacyLedger,
   getEndTurnWarnings,
   getRallyForecast,
@@ -44,6 +45,7 @@ import {
   isVisible,
   canBuildOn,
   serializeState,
+  tileAt,
   unitAt,
   upgradeCostFor,
   unitRank,
@@ -52,7 +54,7 @@ import {
 } from '../rules.js';
 import { RECORDS_KEY, fallCause, noteCampaignEnd, parseRecords } from '../records.js';
 import { createSaveSlot, defaultSaveSlotName, parseSaveSlots, serializeSaveSlots, upsertSaveSlot } from '../saveSlots.js';
-import { initAudioPreference, playAudioCue, toggleAudio, audioIsEnabled } from '../audio.js';
+import { initAudioPreference, audioCueForCommand, playAudioCue, toggleAudio, audioIsEnabled, updateAmbientTileSound, updateDynamicMusic } from '../audio.js';
 import { BUILDING_SPRITE_ORDER, approachFor, coverClause, createBoard, dawnStepFor, groundAStepWouldOpen, holdingLine, hostsReaching, hoverSummary, loadUnitSprites, musterGround, musterOnTile, plannedYieldLabel, reachersFor, stoodBeside, traceMovePath, UNIT_SPRITE_ORDER, visibleMarchAnchor, visibleThreats, warClock } from './board.js';
 
 const SAVE_KEY = 'olundar.deadwalker.prototype.save';
@@ -118,6 +120,7 @@ function boot() {
   document.querySelector('#loadTop').addEventListener('click', openLoad);
   document.querySelector('#audioTop').addEventListener('click', () => {
     toggleAudio();
+    syncSoundscape();
     renderChrome();
   });
   window.addEventListener('keydown', onKey);
@@ -131,6 +134,37 @@ function boot() {
   board.watch(() => paint());
   renderChrome();
   paint();
+}
+
+function syncSoundscape(inCombatHint = false) {
+  const camp = getDeadwalkerCampaign(state);
+  const marchCountdown = camp.broken
+    ? 99
+    : Math.min(camp.turnsToMarch ?? 99, camp.waves?.length ? 1 : 99, camp.raid ? 1 : 99);
+  const underThreat = state.status === 'playing'
+    && state.units.some((unit) => unit.faction === 'olundar' && visibleThreats(state, unit).length > 0);
+  updateDynamicMusic({ marchCountdown, inCombat: Boolean(inCombatHint || underThreat) });
+
+  const focus = state.units.find((unit) => unit.id === state.selectedUnitId)
+    || state.buildings.find((building) => building.id === state.selectedBuildingId)
+    || state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
+  const tile = focus ? tileAt(state, focus.x, focus.y) : null;
+  if (!tile) return;
+  const nearWater = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
+    const adj = tileAt(state, focus.x + dx, focus.y + dy);
+    return adj && (adj.terrain === 'river' || adj.terrain === 'marsh');
+  });
+  const nearConstruction = state.buildings.some((building) => (
+    building.faction === 'olundar'
+    && building.turnsLeft > 0
+    && Math.abs(building.x - focus.x) + Math.abs(building.y - focus.y) <= 2
+  ));
+  updateAmbientTileSound({
+    terrain: tile.terrain,
+    blight: tile.blight || 0,
+    nearWater,
+    nearConstruction
+  });
 }
 
 function paint() {
@@ -155,6 +189,7 @@ function renderChrome() {
   document.querySelector('#endTurn').textContent = endArmed ? 'End turn now' : 'End turn';
   document.querySelector('#endTurn').title = endArmed ? owingPhrase() : '';
   noteEnding();
+  syncSoundscape();
   renderDock();
 }
 
@@ -999,6 +1034,7 @@ function actOnTile(tile, pointerType = 'mouse') {
     state.selectedUnitId = visibleUnit.id;
     state.selectedBuildingId = null;
     buildType = null;
+    playAudioCue('select');
     board.ensureVisible(visibleUnit.x, visibleUnit.y);
     renderChrome();
     paint();
@@ -1008,6 +1044,7 @@ function actOnTile(tile, pointerType = 'mouse') {
     state.selectedBuildingId = visibleBuilding.id;
     state.selectedUnitId = null;
     buildType = null;
+    playAudioCue('select');
     board.ensureVisible(visibleBuilding.x, visibleBuilding.y);
     renderChrome();
     paint();
@@ -1066,11 +1103,16 @@ function run(command, options = {}) {
     text = `${extra.join('. ')}.`;
   }
   let nextUnit = null;
-  if (result?.ok !== false) {
+  if (result?.ok === false) {
+    playAudioCue('error');
+  } else {
     if (opened.length) board.play({ kind: 'dawn', tiles: opened, duration: 760 });
     if (sighted.length) board.play({ kind: 'sight', tiles: sighted.map((unit) => ({ x: unit.x, y: unit.y })), duration: 880 });
-    playAudioCue('ui');
+    if (command.type !== 'attack') playAudioCue(audioCueForCommand(command.type, result));
     playCue(cue, result);
+    if (result?.ruinWhisper) playAudioCue('whisper');
+    else if (opened.length >= 6) playAudioCue('discovery');
+    if (state.status === 'won' || (result?.targetDestroyed && cue?.defender?.type === 'lichBoss')) playAudioCue('triumph');
     if (command.type === 'build' && result.building) {
       state.selectedUnitId = null;
       state.selectedBuildingId = result.building.id;
@@ -1410,6 +1452,7 @@ function requestEndTurn() {
   const warnings = getEndTurnWarnings(state);
   if (warnings.length && !endArmed) {
     endArmed = true;
+    playAudioCue('warning');
     notice(owingPhrase() || warnings[0], 'info');
     renderChrome();
     return;
@@ -1457,7 +1500,9 @@ function requestEndTurn() {
   if (arrival) bits.push(`${arrival}.`);
   notice(bits.join(' '), 'good');
   ledgerPulse = new Set(harvest.pulsed);
-  playAudioCue('endTurn');
+  if (state.status === 'won') playAudioCue('triumph');
+  else if (state.status === 'lost' || events.some((event) => ['raid', 'march', 'surge'].includes(event.kind))) playAudioCue('warning');
+  else playAudioCue('turn');
   if (watch) board.ensureVisible(watch.x, watch.y);
   else if (arrived.some((unit) => unit.faction === 'olundar')) {
     const muster = arrived.find((unit) => unit.faction === 'olundar');
@@ -1626,6 +1671,7 @@ function saveGame() {
   const slot = createSaveSlot(state, serialized, { name: defaultSaveSlotName(state) });
   localStorage.setItem(SAVE_SLOTS_KEY, serializeSaveSlots(upsertSaveSlot(slots, slot)));
   localStorage.setItem(SAVE_KEY, serialized);
+  playAudioCue('save');
   notice(`Saved ${slot.name}.`, 'good');
 }
 
@@ -1726,6 +1772,7 @@ function onModalClick(event) {
   buildType = null;
   const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
   board.focus(city?.x ?? 7, city?.y ?? 16);
+  playAudioCue('load');
   notice(`Loaded ${slot.name}.`, 'good');
   renderChrome();
   paint();

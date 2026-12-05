@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AMBIENT_TILE_FADE_SECONDS, AUDIO_CUES, MUSIC_CROSSFADE_SECONDS, ambientTileTargetsForContext, musicLayerTargetsForMode, validateAudioCueRegistry } from '../src/audio.js';
+import { AMBIENT_TILE_FADE_SECONDS, AUDIO_CUES, MUSIC_CROSSFADE_SECONDS, ambientTileTargetsForContext, audioCueForCommand, musicLayerTargetsForMode, validateAudioCueRegistry } from '../src/audio.js';
 import { BUILDING_TYPES, COSMETICS, CRISIS_AFTERMATH_EVENTS, CRISIS_EVENTS, DIFFICULTY_PRESETS, DIPLOMATIC_PROMISES, FIELD_ORDERS, MAP_HEIGHT, MAP_LENSES, MAP_WIDTH, SCENARIOS, SUN_EDICTS, TERRAIN, UNIT_TYPES, WAR_AIMS, getContentBundle } from '../src/content.js';
 import { dataFilesExist, loadContentSync } from '../src/engine/content-loader.js';
 import { validateContentSchema } from '../src/engine/entity-factory.js';
@@ -2239,6 +2239,21 @@ check('personal records keep the fastest victory and longest stand, once per end
         `Records diverged from the reference for ${key}: ${JSON.stringify(got)} vs ${JSON.stringify({ ...ref, seen: undefined })}.`);
     }
   }
+});
+
+check('play UI uses valid per-command audio cues and drives the soundscape', () => {
+  const play = readProjectFile('src/play/main.js');
+  const literalCues = [...play.matchAll(/playAudioCue\(\s*'([^']+)'\s*\)/g)].map((m) => m[1]);
+  assert(literalCues.length >= 6, 'Play UI should invoke distinct named audio cues.');
+  for (const cueId of literalCues) {
+    assert(Boolean(AUDIO_CUES[cueId]), `Play UI calls unknown audio cue "${cueId}".`);
+  }
+  assert(play.includes('updateDynamicMusic(') && play.includes('updateAmbientTileSound('), 'Play UI should drive dynamic music and ambient tile sound.');
+  for (const type of ['move', 'attack', 'build', 'upgrade', 'train', 'fortify', 'diplomacy', 'diplomacyPromise', 'promiseDemand', 'fieldOrder', 'crisis', 'edict']) {
+    const cue = audioCueForCommand(type, { ok: true });
+    assert(cue !== 'ui' && Boolean(AUDIO_CUES[cue]), `Command "${type}" should map to a dedicated valid cue, got "${cue}".`);
+  }
+  assert(audioCueForCommand('move', { ok: false }) === 'error', 'Failed commands should map to the error cue.');
 });
 
 for (const { name, fn } of checks) {

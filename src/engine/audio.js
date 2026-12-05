@@ -185,6 +185,26 @@ export function toggleAudio(storage = null) {
   return setAudioEnabled(!enabled, storage);
 }
 
+const COMMAND_AUDIO_CUES = {
+  move: 'move',
+  attack: 'attack',
+  build: 'build',
+  upgrade: 'build',
+  train: 'train',
+  fortify: 'select',
+  diplomacy: 'diplomacy',
+  diplomacyPromise: 'diplomacy',
+  promiseDemand: 'diplomacy',
+  fieldOrder: 'diplomacy',
+  crisis: 'diplomacy',
+  edict: 'decree'
+};
+
+export function audioCueForCommand(commandType, result = null) {
+  if (result?.ok === false) return 'error';
+  return COMMAND_AUDIO_CUES[commandType] || 'ui';
+}
+
 export function playAudioCue(id) {
   if (!enabled) return false;
   const cue = AUDIO_CUES[id] || AUDIO_CUES.ui;
