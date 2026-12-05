@@ -2294,6 +2294,19 @@ check('trials are off by default, keep saves and records isolated, and enforce c
     if (raiders.units.some((u) => u.faction === 'dead' && u.march && u.marchTargetId)) targetedHolding = true;
   }
   assert(targetedHolding, 'Raiders trial should assign later marches to outlying Olundar holdings.');
+  assert(!raiders.units.some((u) => 'flankLane' in u), 'Raiders trial must not serialize unused flankLane fields on units.');
+});
+
+check('audio boot safety and UI modal scroll guards hold', () => {
+  const audioSrc = readProjectFile('src/engine/audio.js');
+  assert(audioSrc.includes('if (!enabled || !audioContext) return targets;'), 'Ambient updates must wait until a user gesture has initialized AudioContext.');
+  assert(audioSrc.includes('new AudioContextClass()') && audioSrc.includes('catch {'), 'Audio mixer creation must guard against restricted Web Audio contexts.');
+  const css = readProjectFile('src/play/play.css');
+  assert(/\.dialog\s*\{[\s\S]*?overflow-y:\s*auto/.test(css), 'Modal .dialog must scroll vertically on short phone viewports.');
+  assert(/\.dialog\s*\{[\s\S]*?max-height:/.test(css), 'Modal .dialog must constrain max-height within the viewport.');
+  const playJs = readProjectFile('src/play/main.js');
+  assert(playJs.includes("if (event.key === 'Escape' && !modal.hidden)"), 'Escape must close open modals even when a form control is focused.');
+  assert(playJs.includes('if (!modal.hidden) return;'), 'Gameplay keyboard shortcuts must not fire behind open modals.');
 });
 
 for (const { name, fn } of checks) {

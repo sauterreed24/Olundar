@@ -9,6 +9,7 @@
 import { writeFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { createGame, endTurn, isVisible } from '../src/rules.js';
+import { parseTrialIds } from '../src/trials.js';
 import { BOTS, makeRng } from './bots.mjs';
 
 const args = process.argv.slice(2);
@@ -23,7 +24,7 @@ const MAX_TURNS = Number(opt('turns', 150));
 const BOT_NAMES = opt('bots', 'idle,novice,guided,skilled').split(',');
 const DIFFS = opt('diffs', 'chronicle,standard,hollowCrown').split(',');
 const SCENARIO = opt('scenario', 'founding');
-const TRIALS = opt('trials', '') ? opt('trials', '').split(',').map((s) => s.trim()).filter(Boolean) : [];
+const TRIALS = parseTrialIds(opt('trials', '') ? opt('trials', '').split(',') : []);
 const JSON_OUT = opt('json', null);
 const QUIET = args.includes('--quiet');
 

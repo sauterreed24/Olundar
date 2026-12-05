@@ -908,11 +908,13 @@ function onDockClick(event) {
   else if (cmd === 'seat') takeSeat(button.dataset.unit);
   else if (cmd === 'coming') takeComing(button.dataset.building);
   else if (cmd === 'arm-build') {
+    clearArmedStrike();
     buildType = button.dataset.building;
     state.selectedBuildingId = null;
     paint();
     renderChrome();
   } else if (cmd === 'cancel-build') {
+    clearArmedStrike();
     buildType = null;
     paint();
     renderChrome();
@@ -1036,6 +1038,7 @@ function actOnTile(tile, pointerType = 'mouse') {
     armOrAttack(selected, visibleBuilding, 'building', tile, pointerType);
     return;
   }
+  const hadArmed = Boolean(armedStrike);
   clearArmedStrike();
   if (visibleUnit?.faction === 'olundar') {
     state.selectedUnitId = visibleUnit.id;
@@ -1062,6 +1065,10 @@ function actOnTile(tile, pointerType = 'mouse') {
     return;
   }
   if (visibleUnit || visibleBuilding) {
+    if (hadArmed) {
+      paint();
+      renderGlance();
+    }
     notice('Out of reach.', 'info');
     return;
   }
@@ -1070,6 +1077,11 @@ function actOnTile(tile, pointerType = 'mouse') {
     state.selectedBuildingId = null;
     renderChrome();
     paint();
+    return;
+  }
+  if (hadArmed) {
+    paint();
+    renderGlance();
   }
 }
 
@@ -1371,7 +1383,7 @@ function turnBanner(events) {
     subtitle = `The march surges: ${surge.count} dead strike together`;
     tone = 'danger';
   } else if (march) {
-    subtitle = `The Hollow Crown sends ${march.count} dead against the capital`;
+    subtitle = `The Hollow Crown sends ${march.count} dead against ${march.targetName || 'the capital'}`;
     tone = 'danger';
   } else if (raid) {
     subtitle = 'Barrow-dead claw free';
@@ -1625,6 +1637,12 @@ function undoLastOrder(redo = false) {
 }
 
 function onKey(event) {
+  if (event.key === 'Escape' && !modal.hidden) {
+    modal.hidden = true;
+    event.preventDefault();
+    return;
+  }
+  if (!modal.hidden) return;
   if (event.target?.closest?.('input, textarea, select')) return;
   const mod = event.metaKey || event.ctrlKey;
   if ((event.key === 's' || event.key === 'S') && mod) {
@@ -1658,7 +1676,6 @@ function onKey(event) {
     clearArmedStrike();
     buildType = null;
     endArmed = false;
-    modal.hidden = true;
     renderChrome();
     paint();
   } else if (event.key === 'ArrowLeft') board.pan(-1, 0);
@@ -1672,11 +1689,18 @@ function onKey(event) {
   }
 }
 
+function trialSaveSlotName(current) {
+  const diff = current.campaign?.difficultyName || 'Standard';
+  const label = trialLabel(current);
+  const full = `${label} - ${diff}`;
+  return full.length <= 48 ? full : `${label.replace("Vorgath's ", '')} - ${diff}`;
+}
+
 function saveGame() {
   const serialized = serializeState(state);
   if (isTrialGame(state)) {
     const slots = parseSaveSlots(localStorage.getItem(TRIAL_SAVE_SLOTS_KEY));
-    const slot = createSaveSlot(state, serialized, { name: `${trialLabel(state)} - ${state.campaign?.difficultyName || 'Standard'}` });
+    const slot = createSaveSlot(state, serialized, { name: trialSaveSlotName(state) });
     localStorage.setItem(TRIAL_SAVE_SLOTS_KEY, serializeSaveSlots(upsertSaveSlot(slots, slot)));
     playAudioCue('save');
     notice(`Saved trial: ${slot.name}.`, 'good');
@@ -1707,7 +1731,7 @@ function openLoad() {
 }
 
 function openNewGame() {
-  const currentTrials = new Set(activeTrials(state));
+  const defaultTrials = new Set(initialTrials);
   modal.hidden = false;
   modal.innerHTML = `
     <form class="dialog" id="newGame">
@@ -1731,7 +1755,7 @@ function openNewGame() {
         <legend>Trials <small class="muted">(off by default · separate saves &amp; records)</small></legend>
         ${Object.values(TRIALS).map((trial) => `
           <label class="trial-opt">
-            <input type="checkbox" name="trial" value="${escapeHtml(trial.id)}" ${currentTrials.has(trial.id) ? 'checked' : ''} />
+            <input type="checkbox" name="trial" value="${escapeHtml(trial.id)}" ${defaultTrials.has(trial.id) ? 'checked' : ''} />
             <span><b>${escapeHtml(trial.name)}</b> <small class="muted">${escapeHtml(trial.short)}</small></span>
           </label>
         `).join('')}
@@ -1803,6 +1827,7 @@ function onModalClick(event) {
   modal.hidden = true;
   clearArmedStrike();
   buildType = null;
+  endArmed = false;
   const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
   board.focus(city?.x ?? 7, city?.y ?? 16);
   playAudioCue('load');

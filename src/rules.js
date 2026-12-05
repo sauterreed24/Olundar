@@ -4618,7 +4618,6 @@ function dispatchDeadwalkerMarch(state, config, camp) {
     unit.march = true;
     unit.wave = waveId;
     if (raidTarget) unit.marchTargetId = raidTarget.id;
-    if (flankLane) unit.flankLane = flankLane;
   };
   // Conscript the standing dead nearest to Olundar so the eastern horde turns west.
   const standing = state.units
@@ -4643,12 +4642,12 @@ function dispatchDeadwalkerMarch(state, config, camp) {
     index += 1;
   }
   if (mustered > 0) {
-    if (rally && !joining) {
-      camp.waves = [...(camp.waves || []).filter((wave) => !wave.surged), { id: waveId, x: rally.x, y: rally.y, turn: state.turn, surged: false }].slice(-4);
-    }
     const goalName = raidTarget ? raidTarget.name : 'Olundar Prime';
+    if (rally && !joining) {
+      camp.waves = [...(camp.waves || []).filter((wave) => !wave.surged), { id: waveId, x: rally.x, y: rally.y, turn: state.turn, surged: false, targetName: raidTarget ? raidTarget.name : null }].slice(-4);
+    }
     addMessage(state, `The Hollow Crown marshals a march of ${mustered} dead toward ${goalName}.${rally && isRevealed(state, rally.x, rally.y) ? ` It will gather at ${rally.x},${rally.y} before it strikes.` : ' It will gather before it strikes.'}`, 'danger');
-    recordTurnEvent(state, { kind: 'march', count: mustered });
+    recordTurnEvent(state, { kind: 'march', count: mustered, targetName: raidTarget ? raidTarget.name : null });
   }
   return mustered;
 }
@@ -4673,7 +4672,11 @@ function marchRallyPoint(state, origin, capital, flankLane = 0) {
   if (flankLane) {
     const shiftedY = Math.max(2, Math.min(MAP_HEIGHT - 3, best.y + flankLane * 5));
     const flank = { x: best.x, y: shiftedY };
-    if (inBounds(flank.x, flank.y) && canEnter(state, walker, flank.x, flank.y)) return flank;
+    if (
+      inBounds(flank.x, flank.y)
+      && canCrossGround(state, walker, flank.x, flank.y)
+      && findPath(state, walker, flank.x, flank.y, Infinity, { ignoreUnits: true })
+    ) return flank;
   }
   return { x: best.x, y: best.y };
 }
@@ -4691,8 +4694,9 @@ function updateMarchWaves(state) {
     const gathered = members.filter((unit) => manhattan(unit.x, unit.y, wave.x, wave.y) <= 3).length;
     if (gathered >= Math.ceil(members.length * 0.6) || state.turn - wave.turn >= WAVE_PATIENCE) {
       wave.surged = true;
-      addMessage(state, `The march surges from ${isRevealed(state, wave.x, wave.y) ? `${wave.x},${wave.y}` : 'the fog'}: ${members.length} dead fall on Olundar Prime together.`, 'danger');
-      recordTurnEvent(state, { kind: 'surge', x: wave.x, y: wave.y, count: members.length });
+      const goalName = wave.targetName || 'Olundar Prime';
+      addMessage(state, `The march surges from ${isRevealed(state, wave.x, wave.y) ? `${wave.x},${wave.y}` : 'the fog'}: ${members.length} dead fall on ${goalName} together.`, 'danger');
+      recordTurnEvent(state, { kind: 'surge', x: wave.x, y: wave.y, count: members.length, targetName: wave.targetName || null });
     }
   }
   camp.waves = camp.waves.filter((wave) => !wave.surged || state.turn - wave.turn < 2);

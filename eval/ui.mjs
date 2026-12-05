@@ -241,6 +241,13 @@ await step('Trials switch on via New dialog or ?try= and keep saves separate fro
   const beforeSlots = await page.evaluate(() => localStorage.getItem('olundar.deadwalker.prototype.saveSlots') || '');
   await page.click('#newTop');
   await page.waitForSelector('#modal input[name="trial"][value="court"]');
+  await page.focus('#modal input[name="seed"]');
+  await page.keyboard.press('Escape');
+  const closedByEsc = await page.$eval('#modal', (el) => el.hidden);
+  assert(closedByEsc, 'Escape inside a modal input should close the modal.');
+
+  await page.click('#newTop');
+  await page.waitForSelector('#modal input[name="trial"][value="court"]');
   await page.check('#modal input[name="trial"][value="court"]');
   await page.click('#modal button.primary');
   await page.waitForTimeout(300);
@@ -252,12 +259,30 @@ await step('Trials switch on via New dialog or ?try= and keep saves separate fro
   const trialSlots = await page.evaluate(() => localStorage.getItem('olundar.deadwalker.trialSaveSlots') || '');
   assert(afterSlots === beforeSlots, 'Saving a trial game must not modify normal saveSlots.');
   assert(trialSlots.includes("Vorgath's Court"), 'Saving a trial game should write to trialSaveSlots.');
-  // Reset back to normal non-trial campaign
+
+  // Load the trial save back via Load dialog
+  await page.click('#loadTop');
+  await page.waitForSelector('#modal [data-trial-slot]');
+  await page.click('#modal [data-trial-slot]');
+  await page.waitForTimeout(250);
+  const loadedText = await page.$eval('#dock', (el) => el.innerText);
+  assert(loadedText.includes("Vorgath's Court"), 'Loading a trial save should restore the active trial.');
+
+  // New dialog on a non-?try URL defaults back to Trials OFF
   await page.click('#newTop');
   await page.waitForSelector('#modal input[name="trial"][value="court"]');
-  await page.uncheck('#modal input[name="trial"][value="court"]');
+  const defaultChecked = await page.$eval('#modal input[name="trial"][value="court"]', (el) => el.checked);
+  assert(!defaultChecked, 'New dialog should default trial checkboxes to off when no ?try= URL flag is set.');
   await page.click('#modal button.primary');
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(250);
+
+  // URL flag ?try=court activates the trial directly
+  const urlTab = await context.newPage();
+  await urlTab.goto(`${base}/?try=court`, { waitUntil: 'networkidle' });
+  await urlTab.waitForTimeout(400);
+  const urlDock = await urlTab.$eval('#dock', (el) => el.innerText);
+  await urlTab.close();
+  assert(urlDock.includes("Vorgath's Court"), `Opening ?try=court should enable Vorgath's Court, saw: ${urlDock.slice(0, 200)}`);
 });
 
 await step('No page errors', async () => {

@@ -212,6 +212,8 @@ export function playAudioCue(id) {
   if (!context || !buses.master) return false;
 
   startMusicLayers();
+  startAmbientLayers();
+  crossfadeAmbientLayers(activeAmbientTargets);
   const bus = buses[cue.bus || 'sfx'] || buses.sfx;
   const now = context.currentTime + 0.012;
   const spacing = cue.spacing ?? 0.045;
@@ -264,7 +266,7 @@ export function updateAmbientTileSound(context = {}) {
   if (signature === activeAmbientSignature) return targets;
 
   activeAmbientSignature = signature;
-  if (!enabled) return targets;
+  if (!enabled || !audioContext) return targets;
   startAmbientLayers();
   crossfadeAmbientLayers(targets);
   return targets;
@@ -275,18 +277,24 @@ function ensureMixer() {
   if (!AudioContextClass) return null;
 
   if (!audioContext) {
-    audioContext = new AudioContextClass();
-    buses = {};
-    for (const busId of BUS_IDS) {
-      const gain = audioContext.createGain();
-      gain.gain.value = busVolumes[busId] / 100;
-      buses[busId] = gain;
+    try {
+      audioContext = new AudioContextClass();
+      buses = {};
+      for (const busId of BUS_IDS) {
+        const gain = audioContext.createGain();
+        gain.gain.value = busVolumes[busId] / 100;
+        buses[busId] = gain;
+      }
+      buses.sfx.connect(buses.master);
+      buses.ambient.connect(buses.master);
+      buses.music.connect(buses.master);
+      buses.ui.connect(buses.master);
+      buses.master.connect(audioContext.destination);
+    } catch {
+      audioContext = null;
+      buses = {};
+      return null;
     }
-    buses.sfx.connect(buses.master);
-    buses.ambient.connect(buses.master);
-    buses.music.connect(buses.master);
-    buses.ui.connect(buses.master);
-    buses.master.connect(audioContext.destination);
   }
 
   if (audioContext.state === 'suspended') audioContext.resume().catch(() => {});
