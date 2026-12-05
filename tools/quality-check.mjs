@@ -2354,6 +2354,17 @@ check('Round 6 UI focus, zoom cap, wheel guard, and steady minimap invariants ho
   assert(boardJs.includes('(frame.baseTile || frame.tile) * 0.09'), 'Minimap scale must stay steady across zoom steps.');
 });
 
+check('Round 7 Diplomacy promises/demands, Danger Zone overlay, and Log filters are wired', () => {
+  const playJs = readProjectFile('src/play/main.js');
+  assert(playJs.includes('diplomacyPromiseCommand') && playJs.includes('promiseDemandCommand'), 'Play UI must wire diplomacy promises and demands through Command.execute.');
+  assert(playJs.includes('toggleDangerZone') && playJs.includes('#dangerToggle'), 'Play UI must expose the Enemy Danger Zone toggle.');
+  assert(playJs.includes('log-filter') && playJs.includes("toast.classList.remove('show')"), 'Play UI must expose Log filters and tap-to-dismiss toast.');
+  const boardJs = readProjectFile('src/play/board.js');
+  assert(boardJs.includes('export function dangerZone(state)') && boardJs.includes('ensureDanger('), 'Board must compute and cache the visible enemy danger zone.');
+  const html = readProjectFile('index.html');
+  assert(html.includes('id="dangerToggle"'), 'index.html must include the #dangerToggle map control.');
+});
+
 for (const { name, fn } of checks) {
   try {
     fn();

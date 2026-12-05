@@ -93,6 +93,7 @@ let showDanger = false;
 let buildType = null;
 let endArmed = false;
 let tab = 'field';
+let logFilter = 'all';
 let pointer = null;
 let ledgerPulse = new Set();
 let freshCompany = new Set();
@@ -1051,8 +1052,24 @@ function diplomacyTab() {
 }
 
 function logTab() {
-  const lines = state.messages.slice(0, 14);
-  return `<section class="card log">${lines.map((message) => `<p class="${escapeHtml(message.tone || 'info')}"><b>T${message.turn}</b> ${escapeHtml(message.text)}</p>`).join('') || '<p>No messages yet.</p>'}</section>`;
+  const matches = (message) => {
+    if (logFilter === 'war') return message.tone === 'danger' || message.tone === 'bad';
+    if (logFilter === 'realm') return message.tone === 'good';
+    return true;
+  };
+  const lines = state.messages.filter(matches).slice(0, 36);
+  const empty = logFilter === 'war' ? 'No war dispatches yet.' : logFilter === 'realm' ? 'No realm milestones yet.' : 'No messages yet.';
+  const filterBtn = (id, label) => `<button type="button" data-cmd="log-filter" data-filter="${id}" ${logFilter === id ? 'class="armed"' : ''}>${label}</button>`;
+  return `
+    <section class="card log">
+      <div class="log-filters" role="group" aria-label="Filter log">
+        ${filterBtn('all', 'All')}
+        ${filterBtn('war', 'War')}
+        ${filterBtn('realm', 'Realm')}
+      </div>
+      ${lines.map((message) => `<p class="${escapeHtml(message.tone || 'info')}"><b>T${message.turn}</b> ${escapeHtml(message.text)}</p>`).join('') || `<p class="muted">${empty}</p>`}
+    </section>
+  `;
 }
 
 function tabButton(id, label, badge = '') {
@@ -1065,6 +1082,11 @@ function onDockClick(event) {
   const cmd = button.dataset.cmd;
   if (cmd === 'tab') {
     tab = button.dataset.tab;
+    renderDock();
+    return;
+  }
+  if (cmd === 'log-filter') {
+    logFilter = button.dataset.filter || 'all';
     renderDock();
     return;
   }
@@ -2045,12 +2067,18 @@ function notice(text, tone = 'info') {
   if (!toast) {
     toast = document.createElement('p');
     toast.id = 'toast';
+    toast.title = 'Tap to dismiss';
+    toast.addEventListener('click', () => {
+      window.clearTimeout(notice.timer);
+      toast.classList.remove('show');
+    });
     document.body.appendChild(toast);
   }
   toast.className = `toast show ${tone}`;
   toast.textContent = text;
   window.clearTimeout(notice.timer);
-  notice.timer = window.setTimeout(() => toast.classList.remove('show'), 2400);
+  const duration = Math.max(2400, Math.min(5800, 1400 + String(text || '').length * 32));
+  notice.timer = window.setTimeout(() => toast.classList.remove('show'), duration);
 }
 
 function escapeHtml(value) {

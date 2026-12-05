@@ -747,7 +747,21 @@ button.primary, button.armed {
 
 .rank-line b { color: #8a5a10; letter-spacing: 0.02em; }
 
-.log p { font-family: var(--sans); font-size: 0.86rem; }
+.log-filters {
+  display: flex;
+  gap: 0.35rem;
+  margin-bottom: 0.55rem;
+}
+
+.log-filters button {
+  padding: 0.28rem 0.55rem;
+  font-family: var(--sans);
+  font-size: 0.74rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.log p { font-family: var(--sans); font-size: 0.84rem; line-height: 1.36; }
 .log .good { color: #1f6b32; }
 .log .danger, .log .bad { color: var(--danger); }
 
@@ -755,21 +769,25 @@ button.primary, button.armed {
   position: fixed;
   z-index: 60;
   left: 50%;
-  bottom: 1rem;
+  bottom: 0.65rem;
   transform: translateX(-50%) translateY(1rem);
   opacity: 0;
   pointer-events: none;
-  background: #241610;
+  background: rgba(36, 22, 16, 0.94);
   color: #fff6e8;
-  padding: 0.7rem 0.9rem;
-  border-radius: 2px;
-  border: 1px solid rgba(240, 200, 102, 0.4);
-  max-width: min(36rem, calc(100% - 2rem));
+  padding: 0.48rem 0.82rem;
+  border-radius: 3px;
+  border: 1px solid rgba(240, 200, 102, 0.45);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+  width: max-content;
+  max-width: min(34rem, calc(100% - 1.2rem));
   font-family: var(--sans);
+  font-size: 0.84rem;
+  line-height: 1.35;
 }
 
-.toast.show { opacity: 1; transform: translateX(-50%); }
-.toast.bad { background: #6d1b12; }
+.toast.show { opacity: 1; transform: translateX(-50%); pointer-events: auto; cursor: pointer; }
+.toast.bad { background: rgba(109, 27, 18, 0.96); }
 
 .modal {
   position: fixed;
