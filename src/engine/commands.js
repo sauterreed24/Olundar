@@ -210,7 +210,8 @@ export function crisisCommand(eventId, choiceId) {
 }
 
 export function edictCommand(edictId) {
-  return new Command('edict', { edictId }, 'Sun Decree');
+  const label = edictId === 'sunSteel' || edictId === 'warLevy' ? 'War Order' : 'Sun Decree';
+  return new Command('edict', { edictId }, label);
 }
 
 let sharedHistory = null;

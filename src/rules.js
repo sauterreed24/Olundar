@@ -20,6 +20,7 @@ import {
   WAR_AIMS
 } from './content.js';
 import { generateWorld, idx, inBounds, makeRng, manhattan, neighbors4, xy } from './map.js';
+import { hasTrial, parseTrialIds } from './trials.js';
 
 const LIVING_DIPLOMACY_FACTIONS = ['dawn', 'veyr', 'mire'];
 const DIPLOMACY_MEMORY_MAX = 12;
@@ -102,6 +103,7 @@ export function createGame(seed = `Olundar-${new Date().getFullYear()}`, options
     objectives: campaignObjectives(campaign.scenario),
     messages: []
   };
+  if (campaign.trials.length) state.trials = campaign.trials;
 
   placeInitialWorld(state);
   applyCampaignSetup(state, campaign);
@@ -118,11 +120,13 @@ function normalizeCampaignConfig(seedOrConfig, options = {}) {
   const difficulty = DIFFICULTY_PRESETS[difficultyId] || DIFFICULTY_PRESETS.standard;
   const seed = challenge?.seed || raw.seed || baseScenario.seed || `Olundar-${new Date().getFullYear()}`;
   const scenario = baseScenario.procedural ? createProceduralScenario(seed, baseScenario, difficulty) : baseScenario;
+  const trials = parseTrialIds(raw.trials);
   return {
     seed,
     scenario,
     difficulty,
-    challenge
+    challenge,
+    trials
   };
 }
 
@@ -407,6 +411,9 @@ const PROCEDURAL_STARTING_BOONS = [
 ];
 
 function normalizeCampaignState(state) {
+  const normalizedTrials = parseTrialIds(state.trials);
+  if (normalizedTrials.length) state.trials = normalizedTrials;
+  else if ('trials' in state) delete state.trials;
   if (!Array.isArray(state.diplomacyLog)) state.diplomacyLog = [];
   normalizeDiplomacyMemory(state);
   if (!state.flags) state.flags = {};
@@ -2934,126 +2941,234 @@ function canCrossGround(state, unit, x, y) {
   return !(building && isEnemy(state, unit.faction, building.faction));
 }
 
+const PATH_CELLS = MAP_WIDTH * MAP_HEIGHT;
+const PATH_POOL = {
+  inUse: false,
+  stamp: 0,
+  occStamp: new Int32Array(PATH_CELLS),
+  workStamp: new Int32Array(PATH_CELLS),
+  blocked: new Uint8Array(PATH_CELLS),
+  costs: new Float64Array(PATH_CELLS),
+  cameFrom: new Int32Array(PATH_CELLS),
+  reachedStamp: new Int32Array(PATH_CELLS),
+  settledStamp: new Int32Array(PATH_CELLS),
+  heapKey: new Int32Array(PATH_CELLS * 4),
+  heapCost: new Float64Array(PATH_CELLS * 4),
+  heapSeq: new Int32Array(PATH_CELLS * 4)
+};
+
+function acquirePathScratch(oneShot) {
+  if (oneShot && !PATH_POOL.inUse) {
+    PATH_POOL.inUse = true;
+    PATH_POOL.stamp += 1;
+    if (PATH_POOL.stamp >= 0x7ffffff0) {
+      PATH_POOL.occStamp.fill(0);
+      PATH_POOL.workStamp.fill(0);
+      PATH_POOL.reachedStamp.fill(0);
+      PATH_POOL.settledStamp.fill(0);
+      PATH_POOL.stamp = 1;
+    }
+    return { buf: PATH_POOL, stamp: PATH_POOL.stamp, pooled: true };
+  }
+  return {
+    buf: {
+      occStamp: new Int32Array(PATH_CELLS),
+      workStamp: new Int32Array(PATH_CELLS),
+      blocked: new Uint8Array(PATH_CELLS),
+      costs: new Float64Array(PATH_CELLS),
+      cameFrom: new Int32Array(PATH_CELLS),
+      reachedStamp: new Int32Array(PATH_CELLS),
+      settledStamp: new Int32Array(PATH_CELLS),
+      heapKey: new Int32Array(PATH_CELLS * 4),
+      heapCost: new Float64Array(PATH_CELLS * 4),
+      heapSeq: new Int32Array(PATH_CELLS * 4)
+    },
+    stamp: 1,
+    pooled: false
+  };
+}
+
 export function findPath(state, unit, tx, ty, maxCost = Infinity, options = {}) {
   if (!inBounds(tx, ty)) return null;
   if (!options.ignoreUnits && !canEnter(state, unit, tx, ty) && !(unit.x === tx && unit.y === ty)) return null;
-  const search = searchFrom(state, unit, maxCost, options, idx(tx, ty));
-  return search.route(tx, ty);
+  const search = searchFrom(state, unit, maxCost, options, idx(tx, ty), true);
+  try {
+    return search.route(tx, ty);
+  } finally {
+    search.release();
+  }
 }
 
 // Cheapest routes from a unit to every tile it can reach (or until `targetKey` is
 // settled). Used by findPath and by AI hosts that weigh several destinations at once.
-function searchFrom(state, unit, maxCost = Infinity, options = {}, targetKey = null) {
-  // One index of who stands where per search, instead of scanning every unit and
-  // work for every tile the search touches. First match wins, as in unitAt/buildingAt.
-  const cells = MAP_WIDTH * MAP_HEIGHT;
-  const occupant = new Array(cells);
-  for (const other of state.units) {
-    if (!inBounds(other.x, other.y)) continue;
-    const at = idx(other.x, other.y);
-    if (!occupant[at]) occupant[at] = other;
+function searchFrom(state, unit, maxCost = Infinity, options = {}, targetKey = null, oneShot = false) {
+  const { buf, stamp, pooled } = acquirePathScratch(oneShot);
+  const { occStamp, workStamp, blocked, costs, cameFrom, reachedStamp, settledStamp } = buf;
+  let { heapKey, heapCost, heapSeq } = buf;
+  let def;
+  try {
+    const unitFaction = unit.faction;
+    const ignoreUnits = Boolean(options.ignoreUnits);
+    const passFriendly = Boolean(options.passFriendly);
+
+    // Stamp first building and first unit per cell, matching buildingAt/unitAt semantics.
+    for (let i = 0; i < state.buildings.length; i += 1) {
+      const building = state.buildings[i];
+      if (!inBounds(building.x, building.y)) continue;
+      const at = idx(building.x, building.y);
+      if (workStamp[at] !== stamp) {
+        workStamp[at] = stamp;
+        blocked[at] = isEnemy(state, unitFaction, building.faction) ? 1 : 0;
+      }
+    }
+    if (!ignoreUnits) {
+      for (let i = 0; i < state.units.length; i += 1) {
+        const other = state.units[i];
+        if (!inBounds(other.x, other.y)) continue;
+        const at = idx(other.x, other.y);
+        if (occStamp[at] !== stamp) {
+          occStamp[at] = stamp;
+          if (workStamp[at] !== stamp) blocked[at] = 0;
+          if (other.id !== unit.id && !(passFriendly && other.faction === unitFaction)) {
+            blocked[at] = 1;
+          }
+        }
+      }
+    }
+
+    def = getUnitDef(unit);
+    if (!def) throw new Error(`Unknown unit type: ${unit.type}`);
+  } catch (error) {
+    if (pooled) PATH_POOL.inUse = false;
+    throw error;
   }
-  const work = new Array(cells);
-  for (const building of state.buildings) {
-    if (!inBounds(building.x, building.y)) continue;
-    const at = idx(building.x, building.y);
-    if (!work[at]) work[at] = building;
-  }
-  const passable = (x, y) => {
-    const tile = tileAt(state, x, y);
-    if (!tile || !TERRAIN[tile.terrain].passable) return false;
-    const at = idx(x, y);
-    const building = work[at];
-    if (building && isEnemy(state, unit.faction, building.faction)) return false;
-    if (options.ignoreUnits) return true;
-    const other = occupant[at];
-    if (!other || other.id === unit.id) return true;
-    return Boolean(options.passFriendly && other.faction === unit.faction);
-  };
+  const tiles = state.map.tiles;
+  const isRecon = def.tags.includes('recon');
+  const isMounted = def.tags.includes('mounted');
+  const isLiving = def.faction !== 'dead';
+
   const startKey = idx(unit.x, unit.y);
-  const costs = new Float64Array(cells).fill(Infinity);
-  const cameFrom = new Int32Array(cells);
-  // Reached separately from cost: a step onto impassable ground costs Infinity yet
-  // still counts as reached, as it always has.
-  const reached = new Uint8Array(cells);
   costs[startKey] = 0;
-  reached[startKey] = 1;
+  reachedStamp[startKey] = stamp;
+
   // Binary heap ordered by cost, then by push order, so ties resolve exactly as the
-  // old sorted-array frontier did.
-  const heap = [];
+  // reference Dijkstra frontier does.
+  let heapSize = 0;
   let seq = 0;
-  const before = (a, b) => a.cost < b.cost || (a.cost === b.cost && a.seq < b.seq);
-  const push = (item) => {
-    heap.push(item);
-    let i = heap.length - 1;
+  const push = (key, cost) => {
+    if (heapSize >= heapKey.length) {
+      const nextLen = heapKey.length * 2;
+      const nk = new Int32Array(nextLen); nk.set(heapKey); heapKey = buf.heapKey = nk;
+      const nc = new Float64Array(nextLen); nc.set(heapCost); heapCost = buf.heapCost = nc;
+      const ns = new Int32Array(nextLen); ns.set(heapSeq); heapSeq = buf.heapSeq = ns;
+    }
+    let i = heapSize;
+    heapSize += 1;
+    const mySeq = seq;
+    seq += 1;
     while (i > 0) {
       const parent = (i - 1) >> 1;
-      if (!before(heap[i], heap[parent])) break;
-      [heap[i], heap[parent]] = [heap[parent], heap[i]];
+      const pc = heapCost[parent];
+      if (pc < cost || (pc === cost && heapSeq[parent] < mySeq)) break;
+      heapKey[i] = heapKey[parent];
+      heapCost[i] = pc;
+      heapSeq[i] = heapSeq[parent];
       i = parent;
     }
+    heapKey[i] = key;
+    heapCost[i] = cost;
+    heapSeq[i] = mySeq;
   };
-  const pop = () => {
-    const top = heap[0];
-    const last = heap.pop();
-    if (heap.length) {
-      heap[0] = last;
+
+  push(startKey, 0);
+
+  const tryNeighbor = (currentKey, currentRoad, currentCost, nKey) => {
+    const tile = tiles[nKey];
+    const terrain = tile ? TERRAIN[tile.terrain] : null;
+    const cellBlocked = !terrain || !terrain.passable || ((workStamp[nKey] === stamp || occStamp[nKey] === stamp) && blocked[nKey] === 1);
+    if (cellBlocked && nKey !== targetKey) return;
+    let rawCost = Infinity;
+    if (terrain && terrain.passable) {
+      rawCost = tile.road && currentRoad ? 1 : terrain.move;
+      if (isRecon && (tile.terrain === 'forest' || tile.terrain === 'marsh')) rawCost = rawCost > 1 ? rawCost - 1 : 1;
+      if (isMounted && tile.terrain === 'marsh') rawCost += 1;
+      if (tile.terrain === 'blight' && isLiving) rawCost += 1;
+    }
+    const step = rawCost < maxCost ? rawCost : maxCost;
+    const nextCost = currentCost + step;
+    if (nextCost > maxCost) return;
+    if (reachedStamp[nKey] !== stamp || nextCost < costs[nKey]) {
+      reachedStamp[nKey] = stamp;
+      costs[nKey] = nextCost;
+      cameFrom[nKey] = currentKey;
+      push(nKey, nextCost);
+    }
+  };
+
+  // Lazy expansion: settles tiles in exact cost+seq order until goalKey is settled.
+  const expandNext = () => {
+    const currentKey = heapKey[0];
+    const currentCost = heapCost[0];
+    heapSize -= 1;
+    if (heapSize > 0) {
+      const lastKey = heapKey[heapSize];
+      const lastCost = heapCost[heapSize];
+      const lastSeq = heapSeq[heapSize];
       let i = 0;
       for (;;) {
-        const l = 2 * i + 1;
+        const l = (i << 1) + 1;
+        if (l >= heapSize) break;
         const r = l + 1;
-        let m = i;
-        if (l < heap.length && before(heap[l], heap[m])) m = l;
-        if (r < heap.length && before(heap[r], heap[m])) m = r;
-        if (m === i) break;
-        [heap[i], heap[m]] = [heap[m], heap[i]];
+        let m = l;
+        if (r < heapSize) {
+          const rc = heapCost[r];
+          const lc = heapCost[l];
+          if (rc < lc || (rc === lc && heapSeq[r] < heapSeq[l])) m = r;
+        }
+        const mc = heapCost[m];
+        if (lastCost < mc || (lastCost === mc && lastSeq < heapSeq[m])) break;
+        heapKey[i] = heapKey[m];
+        heapCost[i] = mc;
+        heapSeq[i] = heapSeq[m];
         i = m;
       }
+      heapKey[i] = lastKey;
+      heapCost[i] = lastCost;
+      heapSeq[i] = lastSeq;
     }
-    return top;
+    if (currentCost > costs[currentKey]) return;
+    settledStamp[currentKey] = stamp;
+    const currentRoad = Boolean(tiles[currentKey]?.road);
+    const cx = currentKey % MAP_WIDTH;
+    const cy = (currentKey - cx) / MAP_WIDTH;
+    // Exact neighbors4 order: (x+1,y), (x-1,y), (x,y+1), (x,y-1).
+    if (cx + 1 < MAP_WIDTH) tryNeighbor(currentKey, currentRoad, currentCost, currentKey + 1);
+    if (cx > 0) tryNeighbor(currentKey, currentRoad, currentCost, currentKey - 1);
+    if (cy + 1 < MAP_HEIGHT) tryNeighbor(currentKey, currentRoad, currentCost, currentKey + MAP_WIDTH);
+    if (cy > 0) tryNeighbor(currentKey, currentRoad, currentCost, currentKey - MAP_WIDTH);
   };
-  push({ x: unit.x, y: unit.y, cost: 0, seq: seq++ });
-  // The search is lazy: route() expands tiles in cost order only until the tile it
-  // was asked for is settled, and a later route() resumes where it stopped. Pop
-  // order never depends on where it paused, so every route is the one a full
-  // search would give, and a marcher whose goal is near skips the rest of the map.
-  const settled = new Uint8Array(cells);
-  const expandNext = () => {
-    const current = pop();
-    const currentKey = idx(current.x, current.y);
-    // A stale entry was beaten by a cheaper one already expanded.
-    if (current.cost > costs[currentKey]) return;
-    settled[currentKey] = 1;
-    for (const n of neighbors4(current.x, current.y)) {
-      if (!passable(n.x, n.y) && !(targetKey !== null && inBounds(n.x, n.y) && idx(n.x, n.y) === targetKey)) continue;
-      // A company can always take one step onto passable ground by spending its whole march.
-      const step = Math.min(moveCostFor(state, unit, n.x, n.y, current), maxCost);
-      const nextCost = current.cost + step;
-      if (nextCost > maxCost) continue;
-      const key = idx(n.x, n.y);
-      if (!reached[key] || nextCost < costs[key]) {
-        reached[key] = 1;
-        costs[key] = nextCost;
-        cameFrom[key] = currentKey;
-        push({ x: n.x, y: n.y, cost: nextCost, seq: seq++ });
-      }
-    }
-  };
+
+  let released = false;
   return {
     route(tx, ty) {
       if (!inBounds(tx, ty)) return null;
       const goalKey = idx(tx, ty);
-      while (!settled[goalKey] && heap.length) expandNext();
-      if (!reached[goalKey]) return null;
+      while (settledStamp[goalKey] !== stamp && heapSize > 0) expandNext();
+      if (reachedStamp[goalKey] !== stamp) return null;
       const path = [];
       let key = goalKey;
-      // The guard only matters for malformed coordinates; a real chain is shorter.
-      for (let guard = 0; key !== startKey && guard < cells; guard += 1) {
+      for (let guard = 0; key !== startKey && guard < PATH_CELLS; guard += 1) {
         path.push(key);
         key = cameFrom[key];
       }
       path.reverse();
       return { cost: costs[goalKey], path };
+    },
+    release() {
+      if (pooled && !released) {
+        released = true;
+        PATH_POOL.inUse = false;
+      }
     }
   };
 }
@@ -3229,7 +3344,64 @@ export function getSunEdictStatus(state) {
   };
 }
 
+export const COFFER_ORDERS = {
+  sunSteel: {
+    id: 'sunSteel',
+    name: 'Forge Sun-Steel',
+    text: 'Spend surplus gold and iron to temper every legion blade before the clash.',
+    preview: 'All Olundaran units deal +2 attack until you end the turn.',
+    cost: { gold: 30, iron: 14 },
+    cooldown: 3
+  },
+  warLevy: {
+    id: 'warLevy',
+    name: 'Emergency Levy',
+    text: 'Open the granaries and war chest to arm an immediate garrison beside Olundar Prime.',
+    preview: 'Muster a ready Spear Guard beside Olundar Prime (needs housing & open ground).',
+    cost: { food: 30, gold: 24 },
+    cooldown: 3
+  }
+};
+
+function cofferCooldownRemaining(state) {
+  const last = state.edicts?.lastCofferTurn || 0;
+  if (!last) return 0;
+  return Math.max(0, 3 - (state.turn - last));
+}
+
+export function getCofferOrderStatus(state) {
+  const visible = hasTrial(state, 'coffers');
+  const cooldown = cofferCooldownRemaining(state);
+  const sunSteelActive = visible && state.edicts?.sunSteelTurn === state.turn;
+  return {
+    visible,
+    cooldown,
+    ready: visible && cooldown <= 0 && state.status === 'playing',
+    activeLabel: sunSteelActive ? COFFER_ORDERS.sunSteel.name : null
+  };
+}
+
 export function canIssueSunEdict(state, edictId) {
+  const coffer = COFFER_ORDERS[edictId];
+  if (coffer) {
+    if (!hasTrial(state, 'coffers')) return { ok: false, reason: 'War Coffers orders require the War Coffers trial.' };
+    if (state.status !== 'playing') return { ok: false, reason: 'War orders can only be issued during an active campaign.' };
+    if (cofferCooldownRemaining(state) > 0) {
+      return { ok: false, reason: `War Coffers cooling down for ${cofferCooldownRemaining(state)} more turn(s).` };
+    }
+    if (!canAfford(state.factions.olundar.resources, coffer.cost)) {
+      return { ok: false, reason: `Need ${formatCost(coffer.cost)} for ${coffer.name}.` };
+    }
+    if (edictId === 'warLevy') {
+      const capital = olundarCapital(state);
+      if (!capital) return { ok: false, reason: 'Olundar Prime must stand to raise a levy.' };
+      const pop = state.factions.olundar.population || 0;
+      const housing = state.factions.olundar.housing || 0;
+      if (pop + 1 > housing) return { ok: false, reason: 'No spare housing for an emergency levy.' };
+      if (!findSpawnNear(state, capital.x, capital.y, 'olundar')) return { ok: false, reason: 'No open ground beside Olundar Prime.' };
+    }
+    return { ok: true, def: coffer, isCoffer: true };
+  }
   const def = SUN_EDICTS[edictId];
   if (!def) return { ok: false, reason: 'Unknown imperial edict.' };
   if (state.status !== 'playing') return { ok: false, reason: 'Edicts can only be issued during an active campaign.' };
@@ -3239,7 +3411,7 @@ export function canIssueSunEdict(state, edictId) {
   if (!canAfford(state.factions.olundar.resources, def.cost)) {
     return { ok: false, reason: `Need ${formatCost(def.cost)} to issue ${def.name}.` };
   }
-  return { ok: true, def };
+  return { ok: true, def, isCoffer: false };
 }
 
 export function issueSunEdict(state, edictId) {
@@ -3247,9 +3419,40 @@ export function issueSunEdict(state, edictId) {
   if (!check.ok) return check;
   const def = check.def;
   payCost(state.factions.olundar.resources, def.cost);
+  if (!state.edicts) state.edicts = { lastIssuedTurn: 0, active: null };
+  let detail = def.preview;
+
+  if (check.isCoffer) {
+    state.edicts.lastCofferTurn = state.turn;
+    if (edictId === 'sunSteel') {
+      state.edicts.sunSteelTurn = state.turn;
+      detail = 'Sun-Steel tempers every Olundaran blade (+2 attack this turn).';
+      addMessage(state, detail, 'good');
+    } else if (edictId === 'warLevy') {
+      const capital = olundarCapital(state);
+      const spawn = capital ? findSpawnNear(state, capital.x, capital.y, 'olundar') : null;
+      if (spawn) {
+        const levy = addUnit(state, 'spearGuard', 'olundar', spawn.x, spawn.y, { name: 'Levy Spear Guard' });
+        state.factions.olundar.population = (state.factions.olundar.population || 0) + 1;
+        state.selectedUnitId = levy.id;
+        state.selectedBuildingId = null;
+        detail = `Emergency Levy musters ${levy.name} at ${spawn.x},${spawn.y}.`;
+        addMessage(state, detail, 'good');
+      }
+    }
+    updateVisibility(state);
+    return {
+      ok: true,
+      reason: `${def.name} issued. ${detail}`,
+      edictId,
+      edictName: def.name,
+      detail,
+      strategicImpact: null
+    };
+  }
+
   state.edicts.lastIssuedTurn = state.turn;
   state.edicts.active = { id: edictId, turn: state.turn };
-  let detail = def.preview;
 
   if (edictId === 'rallyCry') {
     state.factions.olundar.resources.morale = Math.min(12, (state.factions.olundar.resources.morale || 0) + 2);
@@ -3595,6 +3798,7 @@ export function attackBuilding(state, attackerId, buildingId) {
 function calculateBuildingDamage(state, attacker, building) {
   const def = getUnitDef(attacker);
   let damage = def.attack + unitRank(attacker).attack;
+  if (attacker.faction === 'olundar' && hasTrial(state, 'coffers') && state.edicts?.sunSteelTurn === state.turn) damage += 2;
   if (def.tags.includes('siege')) damage += 6;
   if (building.type === 'portal' && !state.flags.bossSlain) {
     damage = Math.max(1, Math.floor(damage / 3));
@@ -3608,6 +3812,7 @@ function calculateUnitDamage(state, attacker, defender) {
   const defenderTile = tileAt(state, defender.x, defender.y);
   const attackerTile = tileAt(state, attacker.x, attacker.y);
   let damage = aDef.attack + unitRank(attacker).attack + chargeBonus(attacker);
+  if (attacker.faction === 'olundar' && hasTrial(state, 'coffers') && state.edicts?.sunSteelTurn === state.turn) damage += 2;
   damage -= dDef.armor;
   damage -= TERRAIN[defenderTile.terrain].defense || 0;
   damage -= defender.fortified || 0;
@@ -3647,6 +3852,7 @@ function destroyBuilding(state, buildingId, attackerFaction = null) {
     state.buildings = state.buildings.filter((b) => b.id !== buildingId);
     if (building.type === 'portal') {
       state.flags.portalDestroyed = true;
+      state.flags.portalBreaker = attackerFaction;
       state.status = 'won';
       state.winner = 'olundar';
       addMessage(state, 'The Bone Portal shatters. The Deadwalker invasion is broken. Olundar survives.', 'good');
@@ -4468,6 +4674,10 @@ function runDeadwalkerTurn(state) {
       if (!aiTryAttack(state, unit, quarry) && stuck) aiTryAttack(state, unit, { priorityUnitType: 'onager' });
       continue;
     }
+    if (hasTrial(state, 'court') && unit.type === 'lichBoss') {
+      runVorgathCourtTurn(state, unit);
+      continue;
+    }
     const acted = aiTryAttack(state, unit);
     if (acted) continue;
     const target = nearestLivingTarget(state, unit.x, unit.y);
@@ -4541,13 +4751,64 @@ function advanceDeadwalkerMarch(state, pressure) {
   return dispatched;
 }
 
+const VORGATH_COURT_RADIUS = 6;
+
+function runVorgathCourtTurn(state, boss) {
+  if (aiTryAttack(state, boss)) return;
+  const portal = state.buildings.find((b) => b.type === 'portal');
+  if (!portal) {
+    const target = nearestLivingTarget(state, boss.x, boss.y);
+    if (target) aiMoveToward(state, boss, target.x, target.y);
+    aiTryAttack(state, boss);
+    return;
+  }
+  const intruder = nearestLivingTarget(state, portal.x, portal.y, VORGATH_COURT_RADIUS);
+  const goal = intruder ? { x: intruder.x, y: intruder.y } : (manhattan(boss.x, boss.y, portal.x, portal.y) > 2 ? portal : null);
+  if (goal) {
+    const def = getUnitDef(boss);
+    const options = neighbors4(boss.x, boss.y)
+      .filter((p) => canEnter(state, boss, p.x, p.y))
+      .filter((p) => manhattan(p.x, p.y, portal.x, portal.y) <= VORGATH_COURT_RADIUS || manhattan(p.x, p.y, portal.x, portal.y) < manhattan(boss.x, boss.y, portal.x, portal.y))
+      .map((p) => ({ ...p, cost: Math.min(moveCostFor(state, boss, p.x, p.y, boss), def.move), dist: manhattan(p.x, p.y, goal.x, goal.y) }))
+      .filter((p) => p.cost <= def.move)
+      .sort((a, b) => (a.dist + a.cost * 0.2) - (b.dist + b.cost * 0.2));
+    if (options[0] && options[0].dist < manhattan(boss.x, boss.y, goal.x, goal.y)) {
+      boss.x = options[0].x;
+      boss.y = options[0].y;
+      boss.hasActed = true;
+    }
+  }
+  aiTryAttack(state, boss);
+}
+
+function raidersMarchTarget(state, capital, origin, camp) {
+  if (!hasTrial(state, 'raiders') || camp.marchesSent < 1) return null;
+  const holdings = state.buildings.filter((b) => (
+    b.faction === 'olundar'
+    && b.type !== 'road'
+    && b.type !== 'city'
+    && manhattan(b.x, b.y, capital.x, capital.y) >= 3
+  ));
+  if (!holdings.length) return null;
+  const defendersNear = (b) => state.units.filter((u) => u.faction === 'olundar' && u.type !== 'engineer' && manhattan(u.x, u.y, b.x, b.y) <= 3).length;
+  holdings.sort((a, b) => (
+    defendersNear(a) - defendersNear(b)
+    || a.hp - b.hp
+    || (origin ? manhattan(a.x, a.y, origin.x, origin.y) - manhattan(b.x, b.y, origin.x, origin.y) : 0)
+  ));
+  return holdings[0] || null;
+}
+
 function dispatchDeadwalkerMarch(state, config, camp) {
   const capital = olundarCapital(state);
   if (!capital) return 0;
   const size = marchSizeFor(state, config, camp);
   let mustered = 0;
   const origin = forwardDeadwork(state, capital);
-  const rally = marchRallyPoint(state, origin || capital, capital);
+  const raidTarget = raidersMarchTarget(state, capital, origin, camp);
+  const marchGoal = raidTarget || capital;
+  const flankLane = hasTrial(state, 'raiders') && camp.marchesSent >= 1 ? (camp.marchesSent % 2 === 1 ? -1 : 1) : 0;
+  const rally = marchRallyPoint(state, origin || marchGoal, marchGoal, flankLane);
   // A new march that rallies where another still gathers swells that wave instead.
   const joining = rally ? (camp.waves || []).find((wave) => !wave.surged && manhattan(wave.x, wave.y, rally.x, rally.y) <= 2) : null;
   if (!joining) camp.waveSeq = (camp.waveSeq || 0) + 1;
@@ -4555,11 +4816,12 @@ function dispatchDeadwalkerMarch(state, config, camp) {
   const enlist = (unit) => {
     unit.march = true;
     unit.wave = waveId;
+    if (raidTarget) unit.marchTargetId = raidTarget.id;
   };
   // Conscript the standing dead nearest to Olundar so the eastern horde turns west.
   const standing = state.units
     .filter((unit) => unit.faction === 'dead' && !unit.march && getUnitDef(unit)?.tags.includes('boss') !== true)
-    .sort((a, b) => manhattan(a.x, a.y, capital.x, capital.y) - manhattan(b.x, b.y, capital.x, capital.y));
+    .sort((a, b) => manhattan(a.x, a.y, marchGoal.x, marchGoal.y) - manhattan(b.x, b.y, marchGoal.x, marchGoal.y));
   for (const unit of standing) {
     if (mustered >= size) break;
     enlist(unit);
@@ -4579,11 +4841,12 @@ function dispatchDeadwalkerMarch(state, config, camp) {
     index += 1;
   }
   if (mustered > 0) {
+    const goalName = raidTarget ? raidTarget.name : 'Olundar Prime';
     if (rally && !joining) {
-      camp.waves = [...(camp.waves || []).filter((wave) => !wave.surged), { id: waveId, x: rally.x, y: rally.y, turn: state.turn, surged: false }].slice(-4);
+      camp.waves = [...(camp.waves || []).filter((wave) => !wave.surged), { id: waveId, x: rally.x, y: rally.y, turn: state.turn, surged: false, targetName: raidTarget ? raidTarget.name : null }].slice(-4);
     }
-    addMessage(state, `The Hollow Crown marshals a march of ${mustered} dead toward Olundar Prime.${rally && isRevealed(state, rally.x, rally.y) ? ` It will gather at ${rally.x},${rally.y} before it strikes.` : ' It will gather before it strikes.'}`, 'danger');
-    recordTurnEvent(state, { kind: 'march', count: mustered });
+    addMessage(state, `The Hollow Crown marshals a march of ${mustered} dead toward ${goalName}.${rally && isRevealed(state, rally.x, rally.y) ? ` It will gather at ${rally.x},${rally.y} before it strikes.` : ' It will gather before it strikes.'}`, 'danger');
+    recordTurnEvent(state, { kind: 'march', count: mustered, targetName: raidTarget ? raidTarget.name : null });
   }
   return mustered;
 }
@@ -4594,7 +4857,7 @@ function dispatchDeadwalkerMarch(state, config, camp) {
 const WAVE_RALLY_DISTANCE = 9;
 const WAVE_PATIENCE = 12;
 
-function marchRallyPoint(state, origin, capital) {
+function marchRallyPoint(state, origin, capital, flankLane = 0) {
   const walker = { id: 'rally', type: 'boneThrall', faction: 'dead', x: origin.x, y: origin.y };
   const route = findPath(state, walker, capital.x, capital.y, Infinity, { ignoreUnits: true });
   if (!route) return null;
@@ -4604,7 +4867,17 @@ function marchRallyPoint(state, origin, capital) {
     const gap = Math.abs(manhattan(point.x, point.y, capital.x, capital.y) - WAVE_RALLY_DISTANCE);
     if (!best || gap < best.gap) best = { ...point, gap };
   }
-  return best ? { x: best.x, y: best.y } : null;
+  if (!best) return null;
+  if (flankLane) {
+    const shiftedY = Math.max(2, Math.min(MAP_HEIGHT - 3, best.y + flankLane * 5));
+    const flank = { x: best.x, y: shiftedY };
+    if (
+      inBounds(flank.x, flank.y)
+      && canCrossGround(state, walker, flank.x, flank.y)
+      && findPath(state, walker, flank.x, flank.y, Infinity, { ignoreUnits: true })
+    ) return flank;
+  }
+  return { x: best.x, y: best.y };
 }
 
 function updateMarchWaves(state) {
@@ -4620,8 +4893,9 @@ function updateMarchWaves(state) {
     const gathered = members.filter((unit) => manhattan(unit.x, unit.y, wave.x, wave.y) <= 3).length;
     if (gathered >= Math.ceil(members.length * 0.6) || state.turn - wave.turn >= WAVE_PATIENCE) {
       wave.surged = true;
-      addMessage(state, `The march surges from ${isRevealed(state, wave.x, wave.y) ? `${wave.x},${wave.y}` : 'the fog'}: ${members.length} dead fall on Olundar Prime together.`, 'danger');
-      recordTurnEvent(state, { kind: 'surge', x: wave.x, y: wave.y, count: members.length });
+      const goalName = wave.targetName || 'Olundar Prime';
+      addMessage(state, `The march surges from ${isRevealed(state, wave.x, wave.y) ? `${wave.x},${wave.y}` : 'the fog'}: ${members.length} dead fall on ${goalName} together.`, 'danger');
+      recordTurnEvent(state, { kind: 'surge', x: wave.x, y: wave.y, count: members.length, targetName: wave.targetName || null });
     }
   }
   camp.waves = camp.waves.filter((wave) => !wave.surged || state.turn - wave.turn < 2);
@@ -4765,6 +5039,11 @@ function deadwalkerMarchPlan(state, unit, capital) {
     if (manhattan(unit.x, unit.y, wave.x, wave.y) <= 1) return { mode: 'hold', target: { x: unit.x, y: unit.y } };
     return { mode: 'gather', target: { x: wave.x, y: wave.y } };
   }
+  if (hasTrial(state, 'raiders') && unit.marchTargetId) {
+    const holding = state.buildings.find((b) => b.id === unit.marchTargetId && b.faction === 'olundar');
+    if (holding) return { mode: 'raid', target: holding };
+    unit.marchTargetId = null;
+  }
   return { mode: 'flank', target: deadwalkerFlankTarget(state, unit, capital) || capital };
 }
 
@@ -4883,24 +5162,28 @@ function approachRoute(state, unit, tx, ty, goal) {
   // One search through friendly ranks answers the goal and every fallback approach.
   let friendly = null;
   const routeTo = (x, y) => {
-    friendly = friendly || searchFrom(state, unit, Infinity, { passFriendly: true });
+    friendly = friendly || searchFrom(state, unit, Infinity, { passFriendly: true }, null, true);
     return friendly.route(x, y);
   };
-  const first = canEnter(state, unit, goal.x, goal.y) ? routeTo(goal.x, goal.y) : null;
-  if (first) return first;
-  const candidates = [];
-  for (let y = ty - 3; y <= ty + 3; y += 1) {
-    for (let x = tx - 3; x <= tx + 3; x += 1) {
-      const ring = manhattan(x, y, tx, ty);
-      if (!inBounds(x, y) || ring < 1 || ring > 3 || (x === goal.x && y === goal.y)) continue;
-      if (!canEnter(state, unit, x, y)) continue;
-      candidates.push({ x, y, ring, dist: manhattan(unit.x, unit.y, x, y) });
+  try {
+    const first = canEnter(state, unit, goal.x, goal.y) ? routeTo(goal.x, goal.y) : null;
+    if (first) return first;
+    const candidates = [];
+    for (let y = ty - 3; y <= ty + 3; y += 1) {
+      for (let x = tx - 3; x <= tx + 3; x += 1) {
+        const ring = manhattan(x, y, tx, ty);
+        if (!inBounds(x, y) || ring < 1 || ring > 3 || (x === goal.x && y === goal.y)) continue;
+        if (!canEnter(state, unit, x, y)) continue;
+        candidates.push({ x, y, ring, dist: manhattan(unit.x, unit.y, x, y) });
+      }
     }
-  }
-  candidates.sort((a, b) => a.ring - b.ring || a.dist - b.dist);
-  for (const candidate of candidates.slice(0, 8)) {
-    const route = routeTo(candidate.x, candidate.y);
-    if (route) return route;
+    candidates.sort((a, b) => a.ring - b.ring || a.dist - b.dist);
+    for (const candidate of candidates.slice(0, 8)) {
+      const route = routeTo(candidate.x, candidate.y);
+      if (route) return route;
+    }
+  } finally {
+    friendly?.release();
   }
   // Every approach is held: plan over the ground alone and press as far as it opens.
   return findPath(state, unit, tx, ty, Infinity, { ignoreUnits: true });

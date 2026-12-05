@@ -195,6 +195,69 @@ export function movementField(state, unit) {
   return costs;
 }
 
+function enemyReachOrigins(state, enemy, capital) {
+  const origins = [{ x: enemy.x, y: enemy.y }];
+  const isMarchingDead = enemy.faction === 'dead' && Boolean(enemy.march);
+  if (!isMarchingDead) {
+    // Non-marching Deadwalkers and hostile living units step at most 1 tile via aiMoveToward.
+    for (const next of neighbors4(enemy.x, enemy.y)) {
+      if (canEnter(state, enemy, next.x, next.y)) origins.push(next);
+    }
+    return origins;
+  }
+  // Marching Deadwalkers get +1 forced-march bonus when > 12 tiles from Olundar Prime
+  // and can route through friendly Deadwalkers, landing on open tiles.
+  const bonus = capital && (Math.abs(enemy.x - capital.x) + Math.abs(enemy.y - capital.y)) > 12 ? 1 : 0;
+  const range = effectiveMoveRange(state, enemy) + bonus;
+  const costs = new Map([[key(enemy.x, enemy.y), 0]]);
+  const queue = [{ x: enemy.x, y: enemy.y, cost: 0 }];
+  while (queue.length) {
+    queue.sort((a, b) => a.cost - b.cost);
+    const current = queue.shift();
+    for (const next of neighbors4(current.x, current.y)) {
+      const tile = tileAt(state, next.x, next.y);
+      if (!tile || !TERRAIN[tile.terrain]?.passable) continue;
+      const building = state.buildings.find((b) => b.x === next.x && b.y === next.y);
+      if (building && isEnemy(state, enemy.faction, building.faction)) continue;
+      const other = state.units.find((u) => u.x === next.x && u.y === next.y);
+      if (other && other.id !== enemy.id && other.faction !== enemy.faction) continue;
+      const step = Math.min(moveCostFor(state, enemy, next.x, next.y, current), range);
+      const cost = current.cost + step;
+      if (cost > range) continue;
+      const id = key(next.x, next.y);
+      if (costs.has(id) && costs.get(id) <= cost) continue;
+      costs.set(id, cost);
+      queue.push({ x: next.x, y: next.y, cost });
+      if (!other || other.id === enemy.id) origins.push(next);
+    }
+  }
+  return origins;
+}
+
+export function dangerZone(state) {
+  const tiles = new Set();
+  const capital = state.buildings.find((b) => b.faction === 'olundar' && b.type === 'city') || null;
+  for (const enemy of state.units) {
+    if (!isEnemy(state, 'olundar', enemy.faction) || !isVisible(state, enemy.x, enemy.y)) continue;
+    const def = UNIT_TYPES[enemy.type];
+    const atkRange = def?.range || 1;
+    const origins = enemyReachOrigins(state, enemy, capital);
+    for (const origin of origins) {
+      for (let dy = -atkRange; dy <= atkRange; dy += 1) {
+        const span = atkRange - Math.abs(dy);
+        for (let dx = -span; dx <= span; dx += 1) {
+          if (!dx && !dy) continue;
+          const tx = origin.x + dx;
+          const ty = origin.y + dy;
+          if (!inBounds(tx, ty) || !isRevealed(state, tx, ty)) continue;
+          tiles.add(key(tx, ty));
+        }
+      }
+    }
+  }
+  return tiles;
+}
+
 export function stoodBeside(state, building) {
   if (!building) return [];
   const spots = new Set([key(building.x, building.y)]);
@@ -229,6 +292,8 @@ export function createBoard(canvas) {
     camX: 0,
     camY: 0,
     tile: 48,
+    baseTile: 48,
+    zoom: 1,
     cacheKey: '',
     fieldKey: '',
     field: new Map(),
@@ -248,8 +313,35 @@ export function createBoard(canvas) {
     terrain.style.top = `${canvas.offsetTop}px`;
     terrain.style.width = `${canvas.clientWidth}px`;
     terrain.style.height = `${canvas.clientHeight}px`;
-    view.tile = Math.max(42, Math.min(78, Math.floor(Math.min(width / 16, height / 11))));
+    view.baseTile = Math.max(42, Math.min(78, Math.floor(Math.min(width / 16, height / 11))));
+    view.tile = Math.max(28, Math.min(96, Math.round(view.baseTile * view.zoom)));
+    const cols = width / view.tile;
+    const rows = height / view.tile;
+    view.camX = clamp(view.camX, 0, Math.max(0, MAP_WIDTH - cols));
+    view.camY = clamp(view.camY, 0, Math.max(0, MAP_HEIGHT - rows));
     view.cacheKey = '';
+  }
+
+  function zoomBy(delta) {
+    const prevTile = view.tile;
+    const minZoom = Math.max(0.65, 28 / view.baseTile);
+    const maxZoom = Math.min(1.45, 96 / view.baseTile);
+    const nextZoom = clamp(Math.round((view.zoom + delta) * 100) / 100, minZoom, maxZoom);
+    const nextTile = Math.max(28, Math.min(96, Math.round(view.baseTile * nextZoom)));
+    if (nextTile === prevTile) return false;
+    const colsBefore = (canvas.clientWidth || 960) / prevTile;
+    const rowsBefore = (canvas.clientHeight || 640) / prevTile;
+    const centerX = view.camX + colsBefore / 2;
+    const centerY = view.camY + rowsBefore / 2;
+    view.zoom = nextZoom;
+    view.tile = nextTile;
+    glide = null;
+    const colsAfter = (canvas.clientWidth || 960) / view.tile;
+    const rowsAfter = (canvas.clientHeight || 640) / view.tile;
+    view.camX = clamp(centerX - colsAfter / 2, 0, Math.max(0, MAP_WIDTH - colsAfter));
+    view.camY = clamp(centerY - rowsAfter / 2, 0, Math.max(0, MAP_HEIGHT - rowsAfter));
+    view.cacheKey = '';
+    return true;
   }
 
   function layout() {
@@ -257,6 +349,7 @@ export function createBoard(canvas) {
     return {
       dpr,
       tile: view.tile * dpr,
+      baseTile: view.baseTile * dpr,
       camX: view.camX,
       camY: view.camY,
       cols: Math.ceil(canvas.width / Math.max(1, view.tile * dpr)) + 1,
@@ -271,6 +364,7 @@ export function createBoard(canvas) {
     view.camX = clamp(x - cols / 2 + 0.5, 0, Math.max(0, MAP_WIDTH - cols));
     view.camY = clamp(y - rows / 2 + 0.5, 0, Math.max(0, MAP_HEIGHT - rows));
     view.cacheKey = '';
+    view.dangerKey = '';
     return layout();
   }
 
@@ -399,20 +493,33 @@ export function createBoard(canvas) {
     return view.buildSites;
   }
 
-  function paint(state, { hover = null, selectedUnitId = null, selectedBuildingId = null, buildType = null } = {}) {
+  function ensureDanger(state, enabled, seen, revealed) {
+    if (!enabled) return null;
+    const foes = Object.keys(state.factions || {}).filter((id) => id !== 'olundar' && isEnemy(state, 'olundar', id)).join(',');
+    const id = `${state.seed}|${state.turn}|${seen}|${revealed}|${foes}|${state.buildings.length}|${state.units.map((u) => `${u.id}:${u.faction}:${u.type}:${u.march ? 1 : 0}:${u.x},${u.y}`).join(';')}`;
+    if (id !== view.dangerKey) {
+      view.dangerKey = id;
+      view.danger = dangerZone(state);
+    }
+    return view.danger;
+  }
+
+  function paint(state, { hover = null, selectedUnitId = null, selectedBuildingId = null, buildType = null, showDanger = false } = {}) {
     const frame = layout();
     const selectedUnit = state.units.find((unit) => unit.id === selectedUnitId) || null;
     const field = buildType ? new Map() : ensureField(state, selectedUnit);
     const sites = ensureBuildSites(state, buildType, selectedUnit);
     const seen = state.visible.filter(Boolean).length;
-    const terrainKey = `${artEpoch}|${frame.tile}|${view.camX.toFixed(2)}|${view.camY.toFixed(2)}|${state.turn}|${state.revealed.filter(Boolean).length}|${seen}|${state.buildings.length}`;
+    const revealed = state.revealed.filter(Boolean).length;
+    const danger = ensureDanger(state, showDanger, seen, revealed);
+    const terrainKey = `${artEpoch}|${frame.tile}|${view.camX.toFixed(2)}|${view.camY.toFixed(2)}|${state.turn}|${revealed}|${seen}|${state.buildings.length}`;
     if (terrainKey !== view.cacheKey) {
       view.cacheKey = terrainKey;
       paintTerrain(terrain, state, frame);
     }
     noteIdle(Boolean(selectedUnit && !selectedUnit.hasActed));
     const started = clock();
-    paintPieces(canvas, state, frame, { hover, selectedUnit, selectedBuildingId, field, sites, buildType });
+    paintPieces(canvas, state, frame, { hover, selectedUnit, selectedBuildingId, field, sites, buildType, danger });
     const ctx = canvas.getContext('2d');
     const route = hover && selectedUnit && field.has(`${hover.x},${hover.y}`)
       ? traceMovePath(field, selectedUnit, hover.x, hover.y)
@@ -433,6 +540,7 @@ export function createBoard(canvas) {
     ensureVisible,
     pan,
     panByPixels,
+    zoomBy,
     tileAtPoint,
     minimapAt,
     paint,
@@ -831,13 +939,28 @@ function paintTerrain(surface, state, frame) {
   paintVignette(ctx);
 }
 
-function paintPieces(surface, state, frame, { hover, selectedUnit, selectedBuildingId, field, sites, buildType }) {
+function paintPieces(surface, state, frame, { hover, selectedUnit, selectedBuildingId, field, sites, buildType, danger = null }) {
   const ctx = surface.getContext('2d');
   ctx.clearRect(0, 0, surface.width, surface.height);
   const x0 = Math.floor(frame.camX);
   const y0 = Math.floor(frame.camY);
   const x1 = x0 + frame.cols;
   const y1 = y0 + frame.rows;
+
+  if (danger && danger.size) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(176, 36, 28, 0.22)';
+    ctx.strokeStyle = 'rgba(196, 48, 36, 0.52)';
+    ctx.lineWidth = Math.max(1, frame.dpr);
+    for (const id of danger) {
+      const [x, y] = id.split(',').map(Number);
+      if (x < x0 || y < y0 || x >= x1 || y >= y1) continue;
+      const rect = tileRect(frame, x, y);
+      ctx.fillRect(rect.x + 1, rect.y + 1, rect.s - 2, rect.s - 2);
+      ctx.strokeRect(rect.x + 1.5, rect.y + 1.5, rect.s - 3, rect.s - 3);
+    }
+    ctx.restore();
+  }
 
   for (const [id, cost] of field) {
     const [x, y] = id.split(',').map(Number);
@@ -1113,7 +1236,7 @@ function paintMarches(ctx, state, frame) {
 }
 
 function minimapBox(canvasWidth, frame) {
-  const scale = Math.max(3, Math.min(5, frame.tile * 0.09));
+  const scale = Math.max(3, Math.min(5, (frame.baseTile || frame.tile) * 0.09));
   const pad = 12 * frame.dpr;
   const width = MAP_WIDTH * scale;
   const height = MAP_HEIGHT * scale;
@@ -1304,15 +1427,20 @@ export function warClock(state) {
 }
 
 function paintWarClock(ctx, state, frame) {
+  // On phones the dock shows the same war-clock line right below the board,
+  // and a floating card beside the minimap crowds the top of the map.
+  if ((ctx.canvas.clientWidth || ctx.canvas.width / Math.max(1, frame.dpr)) < 540) return;
   const clock = warClock(state);
   const pad = 14 * frame.dpr;
   const size = Math.max(13, 15 * frame.dpr);
+  const box = minimapBox(ctx.canvas.width, frame);
+  const maxWidth = Math.max(120 * frame.dpr, box.x0 - pad * 2.5);
   ctx.save();
   ctx.font = `700 ${size}px Palatino, Georgia, serif`;
   const titleW = ctx.measureText(clock.title).width;
   ctx.font = `600 ${Math.round(size * 0.82)}px Palatino, Georgia, serif`;
   const detailW = ctx.measureText(clock.detail).width;
-  const width = Math.max(titleW, detailW) + pad * 1.8;
+  const width = Math.min(maxWidth, Math.max(titleW, detailW) + pad * 1.8);
   const height = size * 2.6 + pad * 0.8;
   ctx.fillStyle = 'rgba(255, 246, 224, 0.94)';
   ctx.strokeStyle = '#8a6230';
@@ -1320,6 +1448,9 @@ function paintWarClock(ctx, state, frame) {
   roundRect(ctx, pad, pad, width, height, 4 * frame.dpr);
   ctx.fill();
   ctx.stroke();
+  ctx.beginPath();
+  ctx.rect(pad + 2, pad + 2, Math.max(0, width - 4), Math.max(0, height - 4));
+  ctx.clip();
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.fillStyle = '#6a3418';
@@ -3227,7 +3358,7 @@ function drawStrikePreview(ctx, frame, unit, strike) {
   ctx.font = `700 ${size}px Palatino, Georgia, serif`;
   const width = ctx.measureText(strike.label).width + size * 0.9;
   const height = size + 6;
-  const left = to.x + (to.s - width) / 2;
+  const left = clamp(to.x + (to.s - width) / 2, 4, Math.max(4, ctx.canvas.width - width - 4));
   const top = Math.max(4, to.y - height - 3);
   ctx.fillStyle = 'rgba(255, 246, 232, 0.95)';
   ctx.strokeStyle = '#9f2d22';
@@ -3335,13 +3466,24 @@ export function hoverSummary(state, tile, field) {
   if (Number.isFinite(move) && (terrain.move || 1) > 1) parts.push('slow');
   if (unit) {
     const seat = companySeat(state, unit);
-    parts.push(seat ? `${unit.name} · seat ${seat}` : unit.name);
+    if (seat) {
+      parts.push(`${unit.name} · seat ${seat}`);
+    } else {
+      const def = UNIT_TYPES[unit.type];
+      const atk = def ? def.attack + unitRank(unit).attack : 0;
+      const rng = def && def.range > 1 ? ` · rng ${def.range}` : '';
+      parts.push(`${unit.name} (${unit.hp}/${unit.maxHp} HP · atk ${atk}${rng})`);
+    }
   }
-    if (building) {
+  if (building) {
+    if (building.faction !== 'olundar' && building.maxHp) {
+      parts.push(`${building.name} (${building.hp}/${building.maxHp} HP)`);
+    } else {
       parts.push(building.name);
       const extra = holdingLine(state, building);
       if (extra) parts.push(extra);
     }
+  }
   return parts.join(' · ');
 }
 

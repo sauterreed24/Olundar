@@ -19,12 +19,14 @@ import {
   isRevealed,
   isTileSupplied,
   isVisible,
+  issueSunEdict,
   moveCostFor,
   moveUnit,
   startConstruction,
   startTraining,
   tileAt
 } from '../src/rules.js';
+import { hasTrial } from '../src/trials.js';
 
 const key = (x, y) => `${x},${y}`;
 const COMBAT_TYPES = new Set(['legionary', 'spearGuard', 'archer', 'cavalry', 'onager', 'scout']);
@@ -400,6 +402,14 @@ export function skilledTurn(state, rng, memo) {
   memo.offensive = offensive && army.length >= 5;
   const objective = state.flags.bossSlain ? portal : (boss || portal);
 
+  // When War Coffers trial is enabled, spend banked surplus on Sun-Steel during clashes or Emergency Levy under threat.
+  if (hasTrial(state, 'coffers')) {
+    const nearThreat = capital && state.units.some((u) => u.faction === 'dead' && manhattan(u.x, u.y, capital.x, capital.y) <= 8);
+    const activeClash = army.some((u) => state.units.some((e) => e.faction === 'dead' && isVisible(state, e.x, e.y) && manhattan(u.x, u.y, e.x, e.y) <= 3));
+    if (nearThreat && (r.food || 0) >= 60 && (r.gold || 0) >= 50) issueSunEdict(state, 'warLevy');
+    else if (activeClash && (r.gold || 0) >= 70 && (r.iron || 0) >= 24) issueSunEdict(state, 'sunSteel');
+  }
+
   // Order: ranged first (soften), then melee (finish), then onagers.
   const rank = (u) => (u.type === 'archer' ? 0 : u.type === 'onager' ? 2 : 1);
   const units = mine(state).filter((u) => u.type !== 'engineer').sort((a, b) => rank(a) - rank(b));
@@ -437,11 +447,12 @@ export function skilledTurn(state, rng, memo) {
     }
     if (!canStillMove(unit)) continue;
     if (memo.offensive && objective) {
-      // Advance as a body: wait for stragglers when far ahead.
+      // Advance as a vanguard: pace against the lead 9 units, not fresh recruits back at the capital.
       const myD = gatherDist?.get(key(unit.x, unit.y)) ?? 99;
       const others = army.filter((u) => u.id !== unit.id).map((u) => gatherDist?.get(key(u.x, u.y)) ?? 99).sort((a, b) => a - b);
-      const median = others.length ? others[Math.floor(others.length / 2)] : myD;
-      // Wait for stragglers only when well ahead of the body.
+      const vanguard = others.slice(0, 8);
+      const median = vanguard.length ? vanguard[Math.floor(vanguard.length / 2)] : myD;
+      // Wait for vanguard stragglers only when well ahead of the strike body.
       if (myD >= median - 4 || unit.type === 'onager') stepToward(state, unit, objective.x, objective.y, gatherDist);
     } else {
       // Hold a ring two to four tiles east of the capital, toward the threat.

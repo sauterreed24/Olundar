@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AMBIENT_TILE_FADE_SECONDS, AUDIO_CUES, MUSIC_CROSSFADE_SECONDS, ambientTileTargetsForContext, musicLayerTargetsForMode, validateAudioCueRegistry } from '../src/audio.js';
+import { AMBIENT_TILE_FADE_SECONDS, AUDIO_CUES, MUSIC_CROSSFADE_SECONDS, ambientTileTargetsForContext, audioCueForCommand, musicLayerTargetsForMode, validateAudioCueRegistry } from '../src/audio.js';
 import { BUILDING_TYPES, COSMETICS, CRISIS_AFTERMATH_EVENTS, CRISIS_EVENTS, DIFFICULTY_PRESETS, DIPLOMATIC_PROMISES, FIELD_ORDERS, MAP_HEIGHT, MAP_LENSES, MAP_WIDTH, SCENARIOS, SUN_EDICTS, TERRAIN, UNIT_TYPES, WAR_AIMS, getContentBundle } from '../src/content.js';
 import { dataFilesExist, loadContentSync } from '../src/engine/content-loader.js';
 import { validateContentSchema } from '../src/engine/entity-factory.js';
@@ -16,7 +16,8 @@ import {
   trainCommand
 } from '../src/engine/commands.js';
 import { makeRng } from '../src/map.js';
-import { RECORDS_KEY, fallCause, noteCampaignEnd, parseRecords, recordsFor } from '../src/records.js';
+import { RECORDS_KEY, fallCause, noteCampaignEnd, parseRecords, recordKey, recordsFor, recordsStorageKey } from '../src/records.js';
+import { TRIAL_RECORDS_KEY, TRIAL_SAVE_SLOTS_KEY, isTrialGame, parseTrialIds, trialsFromSearch } from '../src/trials.js';
 import { referenceFindPath } from '../eval/reference/find-path.mjs';
 import { DEFAULT_SETTINGS, MAP_SCALE_PRESETS, MOTION_MODES, normalizeSettings, validateSettingsConfig } from '../src/settings.js';
 import { DEFAULT_COSMETIC_PROFILE, cosmeticStyleForUnit, normalizeCosmeticProfile, readCosmeticProfile, saveCosmeticProfile, setSelectedCosmetics, updateCosmeticProfileFromState, validateCosmeticsConfig } from '../src/cosmetics.js';
@@ -2239,6 +2240,131 @@ check('personal records keep the fastest victory and longest stand, once per end
         `Records diverged from the reference for ${key}: ${JSON.stringify(got)} vs ${JSON.stringify({ ...ref, seen: undefined })}.`);
     }
   }
+});
+
+check('play UI uses valid per-command audio cues and drives the soundscape', () => {
+  const play = readProjectFile('src/play/main.js');
+  const literalCues = [...play.matchAll(/playAudioCue\(\s*'([^']+)'\s*\)/g)].map((m) => m[1]);
+  assert(literalCues.length >= 6, 'Play UI should invoke distinct named audio cues.');
+  for (const cueId of literalCues) {
+    assert(Boolean(AUDIO_CUES[cueId]), `Play UI calls unknown audio cue "${cueId}".`);
+  }
+  assert(play.includes('updateDynamicMusic(') && play.includes('updateAmbientTileSound('), 'Play UI should drive dynamic music and ambient tile sound.');
+  for (const type of ['move', 'attack', 'build', 'upgrade', 'train', 'fortify', 'diplomacy', 'diplomacyPromise', 'promiseDemand', 'fieldOrder', 'crisis', 'edict']) {
+    const cue = audioCueForCommand(type, { ok: true });
+    assert(cue !== 'ui' && Boolean(AUDIO_CUES[cue]), `Command "${type}" should map to a dedicated valid cue, got "${cue}".`);
+  }
+  assert(audioCueForCommand('move', { ok: false }) === 'error', 'Failed commands should map to the error cue.');
+});
+
+check('trials are off by default, keep saves and records isolated, and enforce court and raiders rules', () => {
+  assert(TRIAL_RECORDS_KEY !== RECORDS_KEY, 'Trial records must use a separate storage key.');
+  assert(TRIAL_SAVE_SLOTS_KEY !== 'olundar.deadwalker.prototype.saveSlots' && TRIAL_SAVE_SLOTS_KEY !== 'olundar.deadwalker.prototype.save', 'Trial saves must use a separate storage key.');
+  assert(JSON.stringify(trialsFromSearch('?try=court,bogus&try=raiders')) === JSON.stringify(['court', 'raiders']), 'URL parser should keep only valid trial IDs in canonical order.');
+  const base = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-trial-check' });
+  assert(!isTrialGame(base) && !('trials' in base), 'Default games must not enable trials.');
+  assert(recordsStorageKey(base) === RECORDS_KEY, 'Default games must use the main records key.');
+
+  const court = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-trial-check', trials: ['court'] });
+  assert(isTrialGame(court) && recordsStorageKey(court) === TRIAL_RECORDS_KEY, 'Trial games must route records to TRIAL_RECORDS_KEY.');
+  assert(recordKey(court) !== recordKey(base), 'Trial record keys must not collide with standard record keys.');
+  const portal = court.buildings.find((b) => b.type === 'portal');
+  let courtMaxWander = 0;
+  let baseMaxWander = 0;
+  for (let i = 0; i < 36 && court.status === 'playing' && base.status === 'playing'; i += 1) {
+    endTurn(court);
+    endTurn(base);
+    const cb = court.units.find((u) => u.type === 'lichBoss');
+    const bb = base.units.find((u) => u.type === 'lichBoss');
+    if (cb) courtMaxWander = Math.max(courtMaxWander, Math.abs(cb.x - portal.x) + Math.abs(cb.y - portal.y));
+    if (bb) baseMaxWander = Math.max(baseMaxWander, Math.abs(bb.x - portal.x) + Math.abs(bb.y - portal.y));
+  }
+  assert(courtMaxWander <= 6, `Court trial must keep Vorgath within 6 tiles of the portal, saw ${courtMaxWander}.`);
+  assert(baseMaxWander > 6, `Without court trial, Vorgath should still behave as before (saw wander ${baseMaxWander}).`);
+
+  const roundTrip = deserializeState(serializeState(court));
+  assert(JSON.stringify(roundTrip.trials) === JSON.stringify(['court']), 'Saving and loading a trial game must preserve its active trials.');
+
+  const raiders = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-raiders-check', trials: ['raiders'] });
+  const capital = raiders.buildings.find((b) => b.faction === 'olundar' && b.type === 'city');
+  addBuilding(raiders, 'outpost', 'olundar', capital.x + 5, capital.y + 4, { complete: true, name: 'South Watch' });
+  let targetedHolding = false;
+  for (let i = 0; i < 30 && raiders.status === 'playing'; i += 1) {
+    endTurn(raiders);
+    if (raiders.units.some((u) => u.faction === 'dead' && u.march && u.marchTargetId)) targetedHolding = true;
+  }
+  assert(targetedHolding, 'Raiders trial should assign later marches to outlying Olundar holdings.');
+  assert(!raiders.units.some((u) => 'flankLane' in u), 'Raiders trial must not serialize unused flankLane fields on units.');
+});
+
+check('audio boot safety and UI modal scroll guards hold', () => {
+  const audioSrc = readProjectFile('src/engine/audio.js');
+  assert(audioSrc.includes('if (!enabled || !audioContext) return targets;'), 'Ambient updates must wait until a user gesture has initialized AudioContext.');
+  assert(audioSrc.includes('new AudioContextClass()') && audioSrc.includes('catch {'), 'Audio mixer creation must guard against restricted Web Audio contexts.');
+  const css = readProjectFile('src/play/play.css');
+  assert(/\.dialog\s*\{[\s\S]*?overflow-y:\s*auto/.test(css), 'Modal .dialog must scroll vertically on short phone viewports.');
+  assert(/\.dialog\s*\{[\s\S]*?max-height:/.test(css), 'Modal .dialog must constrain max-height within the viewport.');
+  const playJs = readProjectFile('src/play/main.js');
+  assert(playJs.includes("if (event.key === 'Escape' && !modal.hidden)"), 'Escape must close open modals even when a form control is focused.');
+  assert(playJs.includes('if (!modal.hidden) return;'), 'Gameplay keyboard shortcuts must not fire behind open modals.');
+});
+
+check('War Coffers trial orders are off by default, match combat forecasts, and respect cooldowns', () => {
+  const base = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-coffers' });
+  base.factions.olundar.resources.gold = 200;
+  base.factions.olundar.resources.iron = 100;
+  base.factions.olundar.resources.food = 200;
+  assert(issueSunEdict(base, 'sunSteel').ok === false, 'Default games must reject War Coffers sunSteel order.');
+  assert(issueSunEdict(base, 'warLevy').ok === false, 'Default games must reject War Coffers warLevy order.');
+
+  const game = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-coffers', trials: ['coffers'] });
+  game.factions.olundar.resources.gold = 200;
+  game.factions.olundar.resources.iron = 100;
+  game.factions.olundar.resources.food = 200;
+  const legion = game.units.find((u) => u.faction === 'olundar' && u.type === 'legionary');
+  const foe = addUnit(game, 'boneThrall', 'dead', legion.x + 1, legion.y);
+  const before = forecastUnitAttack(game, legion.id, foe.id);
+  const steel = issueSunEdict(game, 'sunSteel');
+  assert(steel.ok, `Expected sunSteel to succeed in coffers trial: ${steel.reason}`);
+  assert(game.factions.olundar.resources.gold === 170 && game.factions.olundar.resources.iron === 86, 'sunSteel should spend 30 gold and 14 iron.');
+  const during = forecastUnitAttack(game, legion.id, foe.id);
+  assert(during.damage === before.damage + 2, `sunSteel should add +2 forecast damage (${before.damage} -> ${during.damage}).`);
+  const hpBefore = foe.hp;
+  const hit = attackUnit(game, legion.id, foe.id);
+  assert(hit.ok && hit.damage === during.damage && (hpBefore - foe.hp === during.damage || !game.units.includes(foe)), 'Actual sunSteel combat damage must match forecast.');
+  assert(issueSunEdict(game, 'warLevy').ok === false, 'War Coffers orders should share a 3-turn cooldown.');
+
+  for (let i = 0; i < 3 && game.status === 'playing'; i += 1) endTurn(game);
+  const unitsBefore = game.units.length;
+  const popBefore = game.factions.olundar.population;
+  const levy = issueSunEdict(game, 'warLevy');
+  assert(levy.ok, `Expected warLevy to succeed after cooldown: ${levy.reason}`);
+  assert(game.units.length === unitsBefore + 1 && game.factions.olundar.population === popBefore + 1, 'warLevy should muster a Spear Guard and increment population.');
+  const roundTrip = deserializeState(serializeState(game));
+  assert(JSON.stringify(roundTrip.trials) === JSON.stringify(['coffers']), 'War Coffers trial must survive save/load round-trip.');
+});
+
+check('Round 6 UI focus, zoom cap, wheel guard, and steady minimap invariants hold', () => {
+  const playJs = readProjectFile('src/play/main.js');
+  assert(playJs.includes('if (!modal.hidden || !event.deltaY) return;'), 'Horizontal wheel events must not trigger map zoom.');
+  assert(/function armOrAttack[\s\S]*?tab = 'field';[\s\S]*?renderDock\(\);/.test(playJs), 'Touch strike preview must switch to Field tab so damage forecast is visible.');
+  assert(/function run\([\s\S]*?if \(state\.status !== 'playing'\) tab = 'field';/.test(playJs), 'Winning via a player command must switch to Field tab to show the recap card.');
+  const boardJs = readProjectFile('src/play/board.js');
+  assert(boardJs.includes('const maxZoom = Math.min(1.45, 96 / view.baseTile);'), 'zoomBy must not push view.zoom past the 96px tile cap.');
+  assert(boardJs.includes('(frame.baseTile || frame.tile) * 0.09'), 'Minimap scale must stay steady across zoom steps.');
+});
+
+check('Round 7 Diplomacy promises/demands, Danger Zone overlay, and Log filters are wired', () => {
+  const playJs = readProjectFile('src/play/main.js');
+  assert(playJs.includes('diplomacyPromiseCommand') && playJs.includes('promiseDemandCommand'), 'Play UI must wire diplomacy promises and demands through Command.execute.');
+  assert(playJs.includes('toggleDangerZone') && playJs.includes('#dangerToggle'), 'Play UI must expose the Enemy Danger Zone toggle.');
+  assert(playJs.includes('log-filter') && playJs.includes("toast.classList.remove('show')") && playJs.includes('dismissNotice()'), 'Play UI must expose Log filters, tap-to-dismiss toast, and modal toast dismissal.');
+  const boardJs = readProjectFile('src/play/board.js');
+  assert(boardJs.includes('export function dangerZone(state)') && boardJs.includes('ensureDanger(') && boardJs.includes('enemyReachOrigins('), 'Board must compute and cache exact AI danger zone reach.');
+  const css = readProjectFile('src/play/play.css');
+  assert(!css.includes('var(--crimson)') && !css.includes('var(--ink-soft)'), 'play.css must not reference undefined CSS variables --crimson or --ink-soft.');
+  const html = readProjectFile('index.html');
+  assert(html.includes('id="dangerToggle"'), 'index.html must include the #dangerToggle map control.');
 });
 
 for (const { name, fn } of checks) {

@@ -25,6 +25,7 @@
         <button id="endTurn" class="primary" type="button">End turn</button>
         <button id="installTop" type="button" hidden>Install</button>
         <button id="audioTop" type="button">Audio</button>
+        <button id="undoTop" type="button" disabled>Undo</button>
         <button id="saveTop" type="button">Save</button>
         <button id="loadTop" type="button">Load</button>
         <button id="newTop" type="button">New</button>
@@ -33,6 +34,12 @@
     <main class="stage">
       <div class="map-frame">
         <canvas id="board" aria-label="Olundar campaign map"></canvas>
+        <div class="map-controls" role="group" aria-label="Map view">
+          <button id="zoomOut" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+          <button id="zoomIn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+          <button id="centerCam" type="button" title="Center on selection or capital" aria-label="Center map">⌖</button>
+          <button id="dangerToggle" type="button" title="Toggle enemy danger zone (T)" aria-label="Toggle enemy danger zone" aria-pressed="false">!</button>
+        </div>
       </div>
       <aside id="dock" class="dock" aria-live="polite"></aside>
     </main>
