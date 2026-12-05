@@ -437,11 +437,12 @@ export function skilledTurn(state, rng, memo) {
     }
     if (!canStillMove(unit)) continue;
     if (memo.offensive && objective) {
-      // Advance as a body: wait for stragglers when far ahead.
+      // Advance as a vanguard: pace against the lead 9 units, not fresh recruits back at the capital.
       const myD = gatherDist?.get(key(unit.x, unit.y)) ?? 99;
       const others = army.filter((u) => u.id !== unit.id).map((u) => gatherDist?.get(key(u.x, u.y)) ?? 99).sort((a, b) => a - b);
-      const median = others.length ? others[Math.floor(others.length / 2)] : myD;
-      // Wait for stragglers only when well ahead of the body.
+      const vanguard = others.slice(0, 8);
+      const median = vanguard.length ? vanguard[Math.floor(vanguard.length / 2)] : myD;
+      // Wait for vanguard stragglers only when well ahead of the strike body.
       if (myD >= median - 4 || unit.type === 'onager') stepToward(state, unit, objective.x, objective.y, gatherDist);
     } else {
       // Hold a ring two to four tiles east of the capital, toward the threat.

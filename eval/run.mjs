@@ -17,16 +17,18 @@ const opt = (name, fallback) => {
   return i >= 0 ? args[i + 1] : fallback;
 };
 const SET = opt('set', 'tune');
+const QUICK = args.includes('--quick');
 const N = Number(opt('n', 10));
 const MAX_TURNS = Number(opt('turns', 150));
 const BOT_NAMES = opt('bots', 'idle,novice,guided,skilled').split(',');
 const DIFFS = opt('diffs', 'chronicle,standard,hollowCrown').split(',');
 const SCENARIO = opt('scenario', 'founding');
+const TRIALS = opt('trials', '') ? opt('trials', '').split(',').map((s) => s.trim()).filter(Boolean) : [];
 const JSON_OUT = opt('json', null);
 const QUIET = args.includes('--quiet');
 
-export function playGame({ bot, difficultyId, seed, scenarioId = SCENARIO, maxTurns = MAX_TURNS }) {
-  const state = createGame({ scenarioId, difficultyId, seed });
+export function playGame({ bot, difficultyId, seed, scenarioId = SCENARIO, maxTurns = MAX_TURNS, trials = TRIALS }) {
+  const state = createGame({ scenarioId, difficultyId, seed, trials });
   const rng = makeRng(`${seed}-${bot}-bot`);
   const memo = {};
   const turnFn = BOTS[bot];
@@ -202,13 +204,14 @@ function printScorecard(card) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const games = [];
   const t0 = performance.now();
-  for (const difficultyId of DIFFS) {
-    for (const bot of BOT_NAMES) {
-      for (const seed of seedsFor(SET, N)) {
-        const g = playGame({ bot, difficultyId, seed });
-        games.push(g);
-        if (!QUIET) process.stderr.write(`${bot}/${difficultyId}/${seed}: ${g.outcome} t${g.turns}  `);
-      }
+  const pairs = QUICK
+    ? [['standard', 'novice'], ['standard', 'guided'], ['standard', 'skilled'], ['chronicle', 'skilled'], ['hollowCrown', 'skilled']]
+    : DIFFS.flatMap((difficultyId) => BOT_NAMES.map((bot) => [difficultyId, bot]));
+  for (const [difficultyId, bot] of pairs) {
+    for (const seed of seedsFor(SET, N)) {
+      const g = playGame({ bot, difficultyId, seed, trials: TRIALS });
+      games.push(g);
+      if (!QUIET) process.stderr.write(`${bot}/${difficultyId}/${seed}: ${g.outcome} t${g.turns}  `);
     }
   }
   if (!QUIET) process.stderr.write('\n');
@@ -216,6 +219,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   printRows(rows);
   const card = scorecard(rows);
   printScorecard(card);
-  console.log(`\n${games.length} games on seed set "${SET}" (${SCENARIO}) in ${fmt((performance.now() - t0) / 1000, 1)}s`);
-  if (JSON_OUT) writeFileSync(JSON_OUT, JSON.stringify({ set: SET, n: N, rows, card, games }, null, 2));
+  const trialNote = TRIALS.length ? ` trials=[${TRIALS.join(',')}]` : '';
+  console.log(`\n${games.length} games on seed set "${SET}" (${SCENARIO}${trialNote}) in ${fmt((performance.now() - t0) / 1000, 1)}s`);
+  if (JSON_OUT) writeFileSync(JSON_OUT, JSON.stringify({ set: SET, n: N, trials: TRIALS, rows, card, games }, null, 2));
 }
