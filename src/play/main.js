@@ -89,6 +89,7 @@ let state = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed:
 let hover = null;
 let armedStrike = null;
 let touchInspect = false;
+let showDanger = false;
 let buildType = null;
 let endArmed = false;
 let tab = 'field';
@@ -102,6 +103,20 @@ boot();
 loadUnitSprites().then((ready) => {
   if (ready) paint();
 });
+
+function toggleDangerZone() {
+  showDanger = !showDanger;
+  const btn = document.querySelector('#dangerToggle');
+  if (btn) btn.setAttribute('aria-pressed', showDanger ? 'true' : 'false');
+  playAudioCue('select');
+  paint();
+  if (!showDanger) {
+    notice('Enemy danger zone hidden.', 'info');
+    return;
+  }
+  const hasVisibleEnemy = state.units.some((unit) => isEnemy(state, 'olundar', unit.faction) && isVisible(state, unit.x, unit.y));
+  notice(hasVisibleEnemy ? 'Enemy danger zone shown (move + strike reach).' : 'Danger zone on — no hostile units in sight yet.', 'info');
+}
 
 function boot() {
   const fit = () => {
@@ -146,6 +161,7 @@ function boot() {
       paint();
     }
   });
+  document.querySelector('#dangerToggle')?.addEventListener('click', toggleDangerZone);
   canvas.addEventListener('wheel', (event) => {
     if (!modal.hidden || !event.deltaY) return;
     event.preventDefault();
@@ -201,7 +217,8 @@ function paint() {
     hover,
     selectedUnitId: state.selectedUnitId,
     selectedBuildingId: state.selectedBuildingId,
-    buildType
+    buildType,
+    showDanger
   });
 }
 
@@ -1836,6 +1853,11 @@ function onKey(event) {
   if (event.key === 'f' || event.key === 'F') {
     const selected = state.units.find((unit) => unit.id === state.selectedUnitId && unit.faction === 'olundar');
     if (selected) fortifySelected();
+    event.preventDefault();
+    return;
+  }
+  if (event.key === 't' || event.key === 'T') {
+    toggleDangerZone();
     event.preventDefault();
     return;
   }

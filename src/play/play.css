@@ -317,6 +317,12 @@ button.primary, button.armed {
   border-color: #f0c866;
 }
 
+.map-controls button[aria-pressed="true"] {
+  background: rgba(143, 36, 24, 0.94);
+  border-color: #f0c866;
+  color: #fff6e6;
+}
+
 .dock {
   overflow: auto;
   background:

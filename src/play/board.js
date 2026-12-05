@@ -195,6 +195,35 @@ export function movementField(state, unit) {
   return costs;
 }
 
+export function dangerZone(state) {
+  const tiles = new Set();
+  for (const enemy of state.units) {
+    if (!isEnemy(state, 'olundar', enemy.faction) || !isVisible(state, enemy.x, enemy.y)) continue;
+    const def = UNIT_TYPES[enemy.type];
+    const atkRange = def?.range || 1;
+    const probe = { ...enemy, hasActed: false, moved: false };
+    const reach = movementField(state, probe);
+    const origins = [{ x: enemy.x, y: enemy.y }];
+    for (const id of reach.keys()) {
+      const [x, y] = id.split(',').map(Number);
+      origins.push({ x, y });
+    }
+    for (const origin of origins) {
+      for (let dy = -atkRange; dy <= atkRange; dy += 1) {
+        const span = atkRange - Math.abs(dy);
+        for (let dx = -span; dx <= span; dx += 1) {
+          if (!dx && !dy) continue;
+          const tx = origin.x + dx;
+          const ty = origin.y + dy;
+          if (!inBounds(tx, ty) || !isRevealed(state, tx, ty)) continue;
+          tiles.add(key(tx, ty));
+        }
+      }
+    }
+  }
+  return tiles;
+}
+
 export function stoodBeside(state, building) {
   if (!building) return [];
   const spots = new Set([key(building.x, building.y)]);
@@ -429,20 +458,33 @@ export function createBoard(canvas) {
     return view.buildSites;
   }
 
-  function paint(state, { hover = null, selectedUnitId = null, selectedBuildingId = null, buildType = null } = {}) {
+  function ensureDanger(state, enabled, seen, revealed) {
+    if (!enabled) return null;
+    const wars = Object.entries(state.factions?.olundar?.atWar || {}).filter(([, v]) => v).map(([k]) => k).join(',');
+    const id = `${state.turn}|${seen}|${revealed}|${wars}|${state.buildings.length}|${state.units.map((u) => `${u.id}:${u.faction}:${u.x},${u.y}`).join(';')}`;
+    if (id !== view.dangerKey) {
+      view.dangerKey = id;
+      view.danger = dangerZone(state);
+    }
+    return view.danger;
+  }
+
+  function paint(state, { hover = null, selectedUnitId = null, selectedBuildingId = null, buildType = null, showDanger = false } = {}) {
     const frame = layout();
     const selectedUnit = state.units.find((unit) => unit.id === selectedUnitId) || null;
     const field = buildType ? new Map() : ensureField(state, selectedUnit);
     const sites = ensureBuildSites(state, buildType, selectedUnit);
     const seen = state.visible.filter(Boolean).length;
-    const terrainKey = `${artEpoch}|${frame.tile}|${view.camX.toFixed(2)}|${view.camY.toFixed(2)}|${state.turn}|${state.revealed.filter(Boolean).length}|${seen}|${state.buildings.length}`;
+    const revealed = state.revealed.filter(Boolean).length;
+    const danger = ensureDanger(state, showDanger, seen, revealed);
+    const terrainKey = `${artEpoch}|${frame.tile}|${view.camX.toFixed(2)}|${view.camY.toFixed(2)}|${state.turn}|${revealed}|${seen}|${state.buildings.length}`;
     if (terrainKey !== view.cacheKey) {
       view.cacheKey = terrainKey;
       paintTerrain(terrain, state, frame);
     }
     noteIdle(Boolean(selectedUnit && !selectedUnit.hasActed));
     const started = clock();
-    paintPieces(canvas, state, frame, { hover, selectedUnit, selectedBuildingId, field, sites, buildType });
+    paintPieces(canvas, state, frame, { hover, selectedUnit, selectedBuildingId, field, sites, buildType, danger });
     const ctx = canvas.getContext('2d');
     const route = hover && selectedUnit && field.has(`${hover.x},${hover.y}`)
       ? traceMovePath(field, selectedUnit, hover.x, hover.y)
@@ -862,13 +904,28 @@ function paintTerrain(surface, state, frame) {
   paintVignette(ctx);
 }
 
-function paintPieces(surface, state, frame, { hover, selectedUnit, selectedBuildingId, field, sites, buildType }) {
+function paintPieces(surface, state, frame, { hover, selectedUnit, selectedBuildingId, field, sites, buildType, danger = null }) {
   const ctx = surface.getContext('2d');
   ctx.clearRect(0, 0, surface.width, surface.height);
   const x0 = Math.floor(frame.camX);
   const y0 = Math.floor(frame.camY);
   const x1 = x0 + frame.cols;
   const y1 = y0 + frame.rows;
+
+  if (danger && danger.size) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(176, 36, 28, 0.22)';
+    ctx.strokeStyle = 'rgba(196, 48, 36, 0.52)';
+    ctx.lineWidth = Math.max(1, frame.dpr);
+    for (const id of danger) {
+      const [x, y] = id.split(',').map(Number);
+      if (x < x0 || y < y0 || x >= x1 || y >= y1) continue;
+      const rect = tileRect(frame, x, y);
+      ctx.fillRect(rect.x + 1, rect.y + 1, rect.s - 2, rect.s - 2);
+      ctx.strokeRect(rect.x + 1.5, rect.y + 1.5, rect.s - 3, rect.s - 3);
+    }
+    ctx.restore();
+  }
 
   for (const [id, cost] of field) {
     const [x, y] = id.split(',').map(Number);
