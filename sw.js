@@ -1,4 +1,4 @@
-const CACHE_NAME = 'olundar-pwa-v172';
+const CACHE_NAME = 'olundar-pwa-v173';
 const APP_SHELL_ASSETS = [
   "./",
   "./index.html",

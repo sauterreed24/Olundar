@@ -4,12 +4,14 @@ import {
   buildCommand,
   crisisCommand,
   diplomacyCommand,
+  diplomacyPromiseCommand,
   edictCommand,
   executePlayerCommand,
   fieldOrderCommand,
   fortifyCommand,
   getCommandHistory,
   moveCommand,
+  promiseDemandCommand,
   trainCommand,
   upgradeCommand
 } from '../engine/commands.js';
@@ -234,8 +236,13 @@ function councilBadge() {
 function diplomacyBadge() {
   if (state.status !== 'playing') return '';
   const ledger = getDiplomacyLedger(state);
-  const ready = ledger.entries.some((entry) => entry.discovered && !entry.atWar && entry.actions.some((action) => !action.disabled && (action.id === 'pact' || action.id === 'trade')));
-  return ready ? '<span class="tab-dot" title="Accord available"></span>' : '';
+  const pendingDemands = ledger.entries.reduce((sum, entry) => sum + (entry.demands?.length || 0), 0);
+  if (pendingDemands) return `<span class="tab-badge" title="${pendingDemands} diplomatic demand waiting">${pendingDemands}</span>`;
+  const ready = ledger.entries.some((entry) => entry.discovered && !entry.atWar && (
+    entry.actions.some((action) => !action.disabled && (action.id === 'pact' || action.id === 'trade'))
+    || (entry.commitments || []).some((commitment) => !commitment.disabled)
+  ));
+  return ready ? '<span class="tab-dot" title="Accord or promise available"></span>' : '';
 }
 
 function renderDock() {
@@ -960,11 +967,47 @@ function diplomacyTab() {
       <h2>${escapeHtml(ledger.title)}</h2>
       <p>${escapeHtml(ledger.summary)}</p>
     </section>
-    ${ledger.entries.map((entry) => `
+    ${ledger.entries.map((entry) => {
+      const mem = entry.memory;
+      const memLine = entry.discovered && mem && (mem.promises || mem.grievances)
+        ? `<p class="note${mem.tone === 'danger' ? ' danger' : ''}">Oaths ${mem.promises} · Grievances ${mem.grievances} — ${escapeHtml(mem.summary)}</p>`
+        : '';
+      const demandsHtml = entry.discovered && (entry.demands || []).length ? `
+        <div class="choice-list">
+          ${entry.demands.map((demand) => {
+            const costLabel = demand.cost && demand.cost !== 'free' ? ` · ${demand.cost}` : '';
+            const hint = demand.disabled && demand.disabledReason ? demand.disabledReason : (demand.preview || demand.text || '');
+            return `
+              <div class="choice-row">
+                <p class="note danger"><b>Demand: ${escapeHtml(demand.name)}</b> — ${escapeHtml(demand.text)}</p>
+                <div class="tabs">
+                  <button type="button" class="primary" data-cmd="demand" data-faction="${escapeHtml(entry.id)}" data-demand="${escapeHtml(demand.id)}" data-choice="answer" ${demand.disabled ? 'disabled' : ''}>Answer${escapeHtml(costLabel)}</button>
+                  <button type="button" data-cmd="demand" data-faction="${escapeHtml(entry.id)}" data-demand="${escapeHtml(demand.id)}" data-choice="ignore">Ignore</button>
+                </div>
+                ${hint ? `<small class="choice-hint${demand.disabled ? ' bad' : ''}">${escapeHtml(hint)}</small>` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>` : '';
+      const commitmentsHtml = entry.discovered && (entry.commitments || []).length ? `
+        ${entry.commitments.map((promise) => {
+          const costLabel = promise.cost && promise.cost !== 'free' ? ` · ${promise.cost}` : '';
+          const showReason = promise.disabled && !promise.fulfilled && Boolean(promise.disabledReason);
+          const hint = promise.fulfilled ? 'Oath kept.' : (showReason ? promise.disabledReason : (promise.preview || promise.text || ''));
+          return `
+            <div class="choice-row">
+              <button type="button" data-cmd="promise" data-faction="${escapeHtml(entry.id)}" data-promise="${escapeHtml(promise.id)}" ${promise.disabled ? 'disabled' : ''}>${escapeHtml(promise.name)}${promise.fulfilled ? ' (kept)' : escapeHtml(costLabel)}</button>
+              ${hint ? `<small class="choice-hint${showReason ? ' bad' : ''}">${escapeHtml(hint)}</small>` : ''}
+            </div>
+          `;
+        }).join('')}` : '';
+      return `
       <section class="card">
         <h2>${escapeHtml(entry.name)}</h2>
         <p class="muted">${escapeHtml(entry.posture.label)} · relation ${entry.relation}</p>
         <p>${escapeHtml(entry.discovered ? entry.advice : 'Not contacted yet.')}</p>
+        ${memLine}
+        ${demandsHtml}
         ${entry.discovered ? `<div class="choice-list">
           ${entry.actions.map((action) => {
             const costLabel = action.cost && action.cost !== 'free' ? ` · ${action.cost}` : '';
@@ -976,6 +1019,7 @@ function diplomacyTab() {
               </div>
             `;
           }).join('')}
+          ${commitmentsHtml}
           ${(entry.fieldOrders || []).map((order) => `
             <div class="choice-row">
               <button type="button" data-cmd="order" data-faction="${escapeHtml(entry.id)}" data-order="${escapeHtml(order.id)}" ${order.active || order.disabled ? 'disabled' : ''}>${escapeHtml(order.name)}${order.active ? ' (active)' : ''}</button>
@@ -984,7 +1028,8 @@ function diplomacyTab() {
           `).join('')}
         </div>` : ''}
       </section>
-    `).join('')}
+    `;
+    }).join('')}
   `;
 }
 
@@ -1025,6 +1070,8 @@ function onDockClick(event) {
   } else if (cmd === 'train') run(trainCommand(state.selectedBuildingId, button.dataset.unit));
   else if (cmd === 'upgrade') run(upgradeCommand(state.selectedBuildingId));
   else if (cmd === 'diplomacy') run(diplomacyCommand(button.dataset.faction, button.dataset.action));
+  else if (cmd === 'promise') run(diplomacyPromiseCommand(button.dataset.faction, button.dataset.promise));
+  else if (cmd === 'demand') run(promiseDemandCommand(button.dataset.faction, button.dataset.demand, button.dataset.choice));
   else if (cmd === 'order') run(fieldOrderCommand(button.dataset.faction, button.dataset.order));
   else if (cmd === 'edict') run(edictCommand(button.dataset.edict));
   else if (cmd === 'crisis') run(crisisCommand(button.dataset.event, button.dataset.choice));
