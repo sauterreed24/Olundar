@@ -109,6 +109,23 @@ await step('A fresh map or a typed seed starts a different campaign map', async 
   assert((await seedOf()).includes('map Olundar-Founding'), 'The default should keep the scenario map.');
 });
 
+await step('Undo button reverts an order and Ctrl+S saves', async () => {
+  assert(await page.isDisabled('#undoTop'), 'Undo should start disabled.');
+  await page.keyboard.press('n');
+  await page.waitForTimeout(150);
+  await page.keyboard.press('f');
+  await page.waitForTimeout(200);
+  assert(!(await page.isDisabled('#undoTop')), 'Undo should enable after a command.');
+  await page.click('#undoTop');
+  await page.waitForTimeout(200);
+  assert(await page.isDisabled('#undoTop'), 'Undo should disable once the command is undone.');
+  await page.evaluate(() => localStorage.removeItem('olundar.deadwalker.prototype.saveSlots'));
+  await page.keyboard.press('Control+s');
+  await page.waitForTimeout(200);
+  const saved = await page.evaluate(() => localStorage.getItem('olundar.deadwalker.prototype.saveSlots') || '');
+  assert(saved.includes('"turn":1'), 'Ctrl+S should save the campaign into save slots.');
+});
+
 await step('End turn advances the turn (twice, confirming idle units)', async () => {
   await page.keyboard.press('e');
   await page.keyboard.press('e');

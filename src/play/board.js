@@ -3235,7 +3235,7 @@ function drawStrikePreview(ctx, frame, unit, strike) {
   ctx.font = `700 ${size}px Palatino, Georgia, serif`;
   const width = ctx.measureText(strike.label).width + size * 0.9;
   const height = size + 6;
-  const left = to.x + (to.s - width) / 2;
+  const left = clamp(to.x + (to.s - width) / 2, 4, Math.max(4, ctx.canvas.width - width - 4));
   const top = Math.max(4, to.y - height - 3);
   ctx.fillStyle = 'rgba(255, 246, 232, 0.95)';
   ctx.strokeStyle = '#9f2d22';

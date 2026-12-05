@@ -75,9 +75,9 @@ button.primary, button.armed {
 .bar {
   display: flex;
   align-items: center;
-  gap: 0.65rem;
-  min-height: 3.4rem;
-  padding: 0.4rem 0.7rem;
+  gap: 0.48rem;
+  min-height: 3.35rem;
+  padding: 0.38rem 0.6rem;
   background:
     linear-gradient(180deg, rgba(255, 226, 170, 0.16), transparent 46%),
     linear-gradient(90deg, #3a100e 0%, #742216 42%, #241610 100%);
@@ -88,10 +88,10 @@ button.primary, button.armed {
 .brand, .bar-actions, .resources {
   display: flex;
   align-items: center;
-  gap: 0.36rem;
+  gap: 0.3rem;
 }
 
-.brand { min-width: 9.2rem; gap: 0.55rem; }
+.brand { min-width: 7.6rem; gap: 0.45rem; }
 
 .brand strong {
   display: block;
@@ -238,9 +238,9 @@ button.primary, button.armed {
   border-color: rgba(255, 246, 232, 0.22);
   box-shadow: none;
   font-family: var(--sans);
-  font-size: 0.75rem;
-  letter-spacing: 0.03em;
-  padding: 0.36rem 0.52rem;
+  font-size: 0.73rem;
+  letter-spacing: 0.02em;
+  padding: 0.34rem 0.44rem;
 }
 
 .bar-actions .primary {

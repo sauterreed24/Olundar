@@ -78,6 +78,7 @@ const board = createBoard(canvas);
 
 let state = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'Olundar-Founding' });
 let hover = null;
+let armedStrike = null;
 let buildType = null;
 let endArmed = false;
 let tab = 'field';
@@ -105,13 +106,14 @@ function boot() {
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointerleave', () => {
-    hover = null;
+    if (!armedStrike) hover = null;
     paint();
     renderGlance();
   });
   document.querySelector('#endTurn').addEventListener('click', requestEndTurn);
   document.querySelector('#nextUnit').addEventListener('click', selectNext);
   document.querySelector('#newTop').addEventListener('click', openNewGame);
+  document.querySelector('#undoTop')?.addEventListener('click', () => undoLastOrder(false));
   document.querySelector('#saveTop').addEventListener('click', saveGame);
   document.querySelector('#loadTop').addEventListener('click', openLoad);
   document.querySelector('#audioTop').addEventListener('click', () => {
@@ -148,6 +150,8 @@ function renderChrome() {
     .map((id) => resourceChip(id, player.resources[id] ?? 0, RESOURCE_NAMES[id], harvest[id] || 0))
     .join('') + resourceChip('people', `${player.population}/${player.housing}`, 'People');
   document.querySelector('#audioTop').textContent = audioIsEnabled() ? 'Audio on' : 'Audio';
+  const undoTop = document.querySelector('#undoTop');
+  if (undoTop) undoTop.disabled = !getCommandHistory().canUndo();
   document.querySelector('#endTurn').textContent = endArmed ? 'End turn now' : 'End turn';
   document.querySelector('#endTurn').title = endArmed ? owingPhrase() : '';
   noteEnding();
@@ -383,6 +387,7 @@ function openHolding(id) {
   const next = holdings[(index + 1) % holdings.length].building;
   state.selectedBuildingId = next.id;
   state.selectedUnitId = null;
+  clearArmedStrike();
   buildType = null;
   endArmed = false;
   board.ensureVisible(next.x, next.y);
@@ -483,6 +488,9 @@ function orderGlance() {
       const forecast = forecastBuildingAttack(state, unit.id, structure.id);
       if (forecast.ok) parts.push(`${forecast.damage} to ${structure.name}`);
     }
+  }
+  if (armedStrike && armedStrike.unitId === unit.id && armedStrike.x === hover.x && armedStrike.y === hover.y) {
+    parts.push('Tap again to strike');
   }
   return parts.join(' · ');
 }
@@ -874,18 +882,32 @@ function onDockClick(event) {
   else if (cmd === 'crisis') run(crisisCommand(button.dataset.event, button.dataset.choice));
 }
 
+function capturePointer(id) {
+  try {
+    canvas.setPointerCapture?.(id);
+  } catch {
+    // Synthetic or already-ended pointers cannot be captured.
+  }
+}
+
 function onPointerDown(event) {
   const mapTile = board.minimapAt(event.clientX, event.clientY);
   if (mapTile) {
     pointer = { minimap: true, id: event.pointerId, moved: true };
-    canvas.setPointerCapture(event.pointerId);
+    capturePointer(event.pointerId);
     board.focus(mapTile.x, mapTile.y);
     paint();
     return;
   }
   const tile = board.tileAtPoint(event.clientX, event.clientY);
   pointer = { x: event.clientX, y: event.clientY, tile, moved: false, id: event.pointerId };
-  canvas.setPointerCapture(event.pointerId);
+  capturePointer(event.pointerId);
+}
+
+function clearArmedStrike() {
+  if (!armedStrike) return;
+  if (hover && hover.x === armedStrike.x && hover.y === armedStrike.y) hover = null;
+  armedStrike = null;
 }
 
 function onPointerMove(event) {
@@ -909,6 +931,7 @@ function onPointerMove(event) {
       paint();
     }
   }
+  if (event.pointerType === 'touch') return;
   const same = hover?.x === tile?.x && hover?.y === tile?.y;
   hover = tile;
   if (!same) {
@@ -928,13 +951,33 @@ function onPointerUp(event) {
   }
   const tile = board.tileAtPoint(event.clientX, event.clientY);
   pointer = null;
-  if (tile) actOnTile(tile);
+  if (tile) actOnTile(tile, event.pointerType || 'mouse');
 }
 
-function actOnTile(tile) {
+function armOrAttack(selected, target, targetType, tile, pointerType) {
+  if (pointerType === 'touch') {
+    const same = armedStrike
+      && armedStrike.unitId === selected.id
+      && armedStrike.targetType === targetType
+      && armedStrike.targetId === target.id;
+    if (!same) {
+      armedStrike = { unitId: selected.id, targetType, targetId: target.id, x: tile.x, y: tile.y };
+      hover = { x: tile.x, y: tile.y };
+      playAudioCue('select');
+      paint();
+      renderGlance();
+      return;
+    }
+  }
+  clearArmedStrike();
+  run(attackCommand(selected.id, target.id, targetType));
+}
+
+function actOnTile(tile, pointerType = 'mouse') {
   if (state.status !== 'playing') return;
   const selected = state.units.find((unit) => unit.id === state.selectedUnitId);
   if (buildType && selected?.type === 'engineer') {
+    clearArmedStrike();
     const result = run(buildCommand(selected.id, buildType, tile.x, tile.y));
     if (result?.ok !== false) buildType = null;
     return;
@@ -944,13 +987,14 @@ function actOnTile(tile) {
     ? state.buildings.find((building) => building.x === tile.x && building.y === tile.y && building.type !== 'road')
     : null;
   if (selected && !selected.hasActed && visibleUnit && visibleUnit.faction !== 'olundar' && isEnemyTile(selected, visibleUnit)) {
-    run(attackCommand(selected.id, visibleUnit.id, 'unit'));
+    armOrAttack(selected, visibleUnit, 'unit', tile, pointerType);
     return;
   }
   if (selected && !selected.hasActed && visibleBuilding && visibleBuilding.faction !== 'olundar' && isEnemyTile(selected, visibleBuilding)) {
-    run(attackCommand(selected.id, visibleBuilding.id, 'building'));
+    armOrAttack(selected, visibleBuilding, 'building', tile, pointerType);
     return;
   }
+  clearArmedStrike();
   if (visibleUnit?.faction === 'olundar') {
     state.selectedUnitId = visibleUnit.id;
     state.selectedBuildingId = null;
@@ -993,6 +1037,7 @@ function isEnemyTile(attacker, target) {
 }
 
 function run(command, options = {}) {
+  clearArmedStrike();
   const stayId = options.stay ? state.selectedUnitId : null;
   const stayBuilding = options.stay ? state.selectedBuildingId : null;
   const scouted = command.type === 'move' ? scoutMemory(state) : null;
@@ -1361,6 +1406,7 @@ function arrivalLine(units) {
 
 function requestEndTurn() {
   if (state.status !== 'playing') return;
+  clearArmedStrike();
   const warnings = getEndTurnWarnings(state);
   if (warnings.length && !endArmed) {
     endArmed = true;
@@ -1470,6 +1516,7 @@ function harvestLine(before) {
 }
 
 function selectNext() {
+  clearArmedStrike();
   const ready = getReadyOlundarUnits(state);
   if (!ready.length) {
     notice('No ready units.', 'info');
@@ -1486,6 +1533,7 @@ function selectNext() {
 }
 
 function takeSeat(unitId) {
+  clearArmedStrike();
   const unit = state.units.find((item) => item.id === unitId && item.faction === 'olundar');
   if (!unit) return;
   const held = state.buildings.find((building) => building.id === state.selectedBuildingId);
@@ -1501,6 +1549,7 @@ function takeSeat(unitId) {
 }
 
 function takeComing(buildingId) {
+  clearArmedStrike();
   const building = state.buildings.find((item) => item.id === buildingId && item.faction === 'olundar');
   if (!building?.queue?.length || building.turnsLeft > 0) return;
   state.selectedBuildingId = building.id;
@@ -1512,9 +1561,32 @@ function takeComing(buildingId) {
   renderChrome();
 }
 
+function undoLastOrder(redo = false) {
+  clearArmedStrike();
+  buildType = null;
+  endArmed = false;
+  board.clearMotion();
+  const result = redo ? getCommandHistory().redo(state) : getCommandHistory().undo(state);
+  notice(result.reason, result.ok ? 'good' : 'info');
+  renderChrome();
+  paint();
+}
+
 function onKey(event) {
   if (event.target?.closest?.('input, textarea, select')) return;
-  if (/^[1-9]$/.test(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey) {
+  const mod = event.metaKey || event.ctrlKey;
+  if ((event.key === 's' || event.key === 'S') && mod) {
+    event.preventDefault();
+    saveGame();
+    return;
+  }
+  if ((event.key === 'z' || event.key === 'Z') && mod) {
+    event.preventDefault();
+    undoLastOrder(event.shiftKey);
+    return;
+  }
+  if (mod || event.altKey) return;
+  if (/^[1-9]$/.test(event.key)) {
     const unit = olundarCompany(state)[Number(event.key) - 1];
     if (unit) {
       takeSeat(unit.id);
@@ -1522,7 +1594,7 @@ function onKey(event) {
     }
     return;
   }
-  if ((event.key === 'f' || event.key === 'F') && !event.metaKey && !event.ctrlKey && !event.altKey) {
+  if (event.key === 'f' || event.key === 'F') {
     const selected = state.units.find((unit) => unit.id === state.selectedUnitId && unit.faction === 'olundar');
     if (selected) fortifySelected();
     event.preventDefault();
@@ -1531,15 +1603,10 @@ function onKey(event) {
   if (event.key === 'e' || event.key === 'E') requestEndTurn();
   else if (event.key === 'n' || event.key === 'N') selectNext();
   else if (event.key === 'Escape') {
+    clearArmedStrike();
     buildType = null;
     endArmed = false;
     modal.hidden = true;
-    renderChrome();
-    paint();
-  } else if ((event.key === 'z' || event.key === 'Z') && (event.metaKey || event.ctrlKey)) {
-    board.clearMotion();
-    const result = event.shiftKey ? getCommandHistory().redo(state) : getCommandHistory().undo(state);
-    notice(result.reason, result.ok ? 'good' : 'info');
     renderChrome();
     paint();
   } else if (event.key === 'ArrowLeft') board.pan(-1, 0);
@@ -1619,6 +1686,7 @@ function openNewGame() {
       seed: campaignSeedFor(scenario, data.get('map'), data.get('seed'))
     });
     buildType = null;
+    clearArmedStrike();
     endArmed = false;
     modal.hidden = true;
     getCommandHistory().clear();
@@ -1654,6 +1722,7 @@ function onModalClick(event) {
   // Undo must not reach back into the campaign that was open before the load.
   getCommandHistory().clear();
   modal.hidden = true;
+  clearArmedStrike();
   buildType = null;
   const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
   board.focus(city?.x ?? 7, city?.y ?? 16);
