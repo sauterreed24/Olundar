@@ -229,6 +229,8 @@ export function createBoard(canvas) {
     camX: 0,
     camY: 0,
     tile: 48,
+    baseTile: 48,
+    zoom: 1,
     cacheKey: '',
     fieldKey: '',
     field: new Map(),
@@ -248,8 +250,27 @@ export function createBoard(canvas) {
     terrain.style.top = `${canvas.offsetTop}px`;
     terrain.style.width = `${canvas.clientWidth}px`;
     terrain.style.height = `${canvas.clientHeight}px`;
-    view.tile = Math.max(42, Math.min(78, Math.floor(Math.min(width / 16, height / 11))));
+    view.baseTile = Math.max(42, Math.min(78, Math.floor(Math.min(width / 16, height / 11))));
+    view.tile = Math.max(28, Math.min(96, Math.round(view.baseTile * view.zoom)));
     view.cacheKey = '';
+  }
+
+  function zoomBy(delta) {
+    const prevTile = view.tile;
+    const colsBefore = (canvas.clientWidth || 960) / prevTile;
+    const rowsBefore = (canvas.clientHeight || 640) / prevTile;
+    const centerX = view.camX + colsBefore / 2;
+    const centerY = view.camY + rowsBefore / 2;
+    view.zoom = clamp(Math.round((view.zoom + delta) * 100) / 100, 0.65, 1.45);
+    view.tile = Math.max(28, Math.min(96, Math.round(view.baseTile * view.zoom)));
+    if (view.tile === prevTile) return false;
+    glide = null;
+    const colsAfter = (canvas.clientWidth || 960) / view.tile;
+    const rowsAfter = (canvas.clientHeight || 640) / view.tile;
+    view.camX = clamp(centerX - colsAfter / 2, 0, Math.max(0, MAP_WIDTH - colsAfter));
+    view.camY = clamp(centerY - rowsAfter / 2, 0, Math.max(0, MAP_HEIGHT - rowsAfter));
+    view.cacheKey = '';
+    return true;
   }
 
   function layout() {
@@ -433,6 +454,7 @@ export function createBoard(canvas) {
     ensureVisible,
     pan,
     panByPixels,
+    zoomBy,
     tileAtPoint,
     minimapAt,
     paint,
@@ -3343,13 +3365,24 @@ export function hoverSummary(state, tile, field) {
   if (Number.isFinite(move) && (terrain.move || 1) > 1) parts.push('slow');
   if (unit) {
     const seat = companySeat(state, unit);
-    parts.push(seat ? `${unit.name} · seat ${seat}` : unit.name);
+    if (seat) {
+      parts.push(`${unit.name} · seat ${seat}`);
+    } else {
+      const def = UNIT_TYPES[unit.type];
+      const atk = def ? def.attack + unitRank(unit).attack : 0;
+      const rng = def && def.range > 1 ? ` · rng ${def.range}` : '';
+      parts.push(`${unit.name} (${unit.hp}/${unit.maxHp} HP · atk ${atk}${rng})`);
+    }
   }
-    if (building) {
+  if (building) {
+    if (building.faction !== 'olundar' && building.maxHp) {
+      parts.push(`${building.name} (${building.hp}/${building.maxHp} HP)`);
+    } else {
       parts.push(building.name);
       const extra = holdingLine(state, building);
       if (extra) parts.push(extra);
     }
+  }
   return parts.join(' · ');
 }
 

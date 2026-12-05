@@ -34,6 +34,11 @@
     <main class="stage">
       <div class="map-frame">
         <canvas id="board" aria-label="Olundar campaign map"></canvas>
+        <div class="map-controls" role="group" aria-label="Map view">
+          <button id="zoomOut" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+          <button id="zoomIn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+          <button id="centerCam" type="button" title="Center on selection or capital" aria-label="Center map">⌖</button>
+        </div>
       </div>
       <aside id="dock" class="dock" aria-live="polite"></aside>
     </main>

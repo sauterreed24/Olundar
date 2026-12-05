@@ -83,6 +83,7 @@ const initialTrials = typeof window !== 'undefined' ? trialsFromSearch(window.lo
 let state = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'Olundar-Founding', trials: initialTrials });
 let hover = null;
 let armedStrike = null;
+let touchInspect = false;
 let buildType = null;
 let endArmed = false;
 let tab = 'field';
@@ -110,7 +111,7 @@ function boot() {
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointerleave', () => {
-    if (!armedStrike) hover = null;
+    if (!armedStrike && !touchInspect) hover = null;
     paint();
     renderGlance();
   });
@@ -125,6 +126,27 @@ function boot() {
     syncSoundscape();
     renderChrome();
   });
+  document.querySelector('#zoomOut')?.addEventListener('click', () => {
+    if (board.zoomBy(-0.2)) paint();
+  });
+  document.querySelector('#zoomIn')?.addEventListener('click', () => {
+    if (board.zoomBy(0.2)) paint();
+  });
+  document.querySelector('#centerCam')?.addEventListener('click', () => {
+    const focusTarget = state.units.find((unit) => unit.id === state.selectedUnitId)
+      || state.buildings.find((building) => building.id === state.selectedBuildingId)
+      || state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
+    if (focusTarget) {
+      board.focus(focusTarget.x, focusTarget.y);
+      paint();
+    }
+  });
+  canvas.addEventListener('wheel', (event) => {
+    if (!modal.hidden) return;
+    event.preventDefault();
+    const delta = event.deltaY < 0 ? 0.15 : -0.15;
+    if (board.zoomBy(delta)) paint();
+  }, { passive: false });
   window.addEventListener('keydown', onKey);
   dock.addEventListener('click', onDockClick);
   resourcesEl.addEventListener('click', (event) => {
@@ -1007,6 +1029,10 @@ function onPointerDown(event) {
 }
 
 function clearArmedStrike() {
+  if (touchInspect) {
+    hover = null;
+    touchInspect = false;
+  }
   if (!armedStrike) return;
   if (hover && hover.x === armedStrike.x && hover.y === armedStrike.y) hover = null;
   armedStrike = null;
@@ -1034,6 +1060,7 @@ function onPointerMove(event) {
     }
   }
   if (event.pointerType === 'touch') return;
+  touchInspect = false;
   const same = hover?.x === tile?.x && hover?.y === tile?.y;
   hover = tile;
   if (!same) {
@@ -1063,6 +1090,7 @@ function armOrAttack(selected, target, targetType, tile, pointerType) {
       && armedStrike.targetType === targetType
       && armedStrike.targetId === target.id;
     if (!same) {
+      touchInspect = false;
       armedStrike = { unitId: selected.id, targetType, targetId: target.id, x: tile.x, y: tile.y };
       hover = { x: tile.x, y: tile.y };
       playAudioCue('select');
@@ -1096,7 +1124,7 @@ function actOnTile(tile, pointerType = 'mouse') {
     armOrAttack(selected, visibleBuilding, 'building', tile, pointerType);
     return;
   }
-  const hadArmed = Boolean(armedStrike);
+  const hadVisual = Boolean(armedStrike || touchInspect);
   clearArmedStrike();
   if (visibleUnit?.faction === 'olundar') {
     state.selectedUnitId = visibleUnit.id;
@@ -1125,11 +1153,14 @@ function actOnTile(tile, pointerType = 'mouse') {
     return;
   }
   if (visibleUnit || visibleBuilding) {
-    if (hadArmed) {
-      paint();
-      renderGlance();
+    hover = { x: tile.x, y: tile.y };
+    touchInspect = pointerType === 'touch';
+    tab = 'field';
+    renderDock();
+    paint();
+    if (selected && !selected.hasActed && ((visibleUnit && isEnemy(state, 'olundar', visibleUnit.faction)) || (visibleBuilding && isEnemy(state, 'olundar', visibleBuilding.faction)))) {
+      notice('Out of reach — inspecting target.', 'info');
     }
-    notice('Out of reach.', 'info');
     return;
   }
   if (isRevealed(state, tile.x, tile.y)) {
@@ -1139,7 +1170,7 @@ function actOnTile(tile, pointerType = 'mouse') {
     paint();
     return;
   }
-  if (hadArmed) {
+  if (hadVisual) {
     paint();
     renderGlance();
   }
