@@ -1304,15 +1304,20 @@ export function warClock(state) {
 }
 
 function paintWarClock(ctx, state, frame) {
+  // On phones the dock shows the same war-clock line right below the board,
+  // and a floating card beside the minimap crowds the top of the map.
+  if ((ctx.canvas.clientWidth || ctx.canvas.width / Math.max(1, frame.dpr)) < 540) return;
   const clock = warClock(state);
   const pad = 14 * frame.dpr;
   const size = Math.max(13, 15 * frame.dpr);
+  const box = minimapBox(ctx.canvas.width, frame);
+  const maxWidth = Math.max(120 * frame.dpr, box.x0 - pad * 2.5);
   ctx.save();
   ctx.font = `700 ${size}px Palatino, Georgia, serif`;
   const titleW = ctx.measureText(clock.title).width;
   ctx.font = `600 ${Math.round(size * 0.82)}px Palatino, Georgia, serif`;
   const detailW = ctx.measureText(clock.detail).width;
-  const width = Math.max(titleW, detailW) + pad * 1.8;
+  const width = Math.min(maxWidth, Math.max(titleW, detailW) + pad * 1.8);
   const height = size * 2.6 + pad * 0.8;
   ctx.fillStyle = 'rgba(255, 246, 224, 0.94)';
   ctx.strokeStyle = '#8a6230';
@@ -1320,6 +1325,9 @@ function paintWarClock(ctx, state, frame) {
   roundRect(ctx, pad, pad, width, height, 4 * frame.dpr);
   ctx.fill();
   ctx.stroke();
+  ctx.beginPath();
+  ctx.rect(pad + 2, pad + 2, Math.max(0, width - 4), Math.max(0, height - 4));
+  ctx.clip();
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.fillStyle = '#6a3418';
