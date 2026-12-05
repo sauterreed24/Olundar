@@ -19,12 +19,14 @@ import {
   isRevealed,
   isTileSupplied,
   isVisible,
+  issueSunEdict,
   moveCostFor,
   moveUnit,
   startConstruction,
   startTraining,
   tileAt
 } from '../src/rules.js';
+import { hasTrial } from '../src/trials.js';
 
 const key = (x, y) => `${x},${y}`;
 const COMBAT_TYPES = new Set(['legionary', 'spearGuard', 'archer', 'cavalry', 'onager', 'scout']);
@@ -399,6 +401,14 @@ export function skilledTurn(state, rng, memo) {
   const offensive = memo.offensive || (ready.length >= 9 && state.turn >= 20) || state.flags.bossSlain;
   memo.offensive = offensive && army.length >= 5;
   const objective = state.flags.bossSlain ? portal : (boss || portal);
+
+  // When War Coffers trial is enabled, spend banked surplus on Sun-Steel during clashes or Emergency Levy under threat.
+  if (hasTrial(state, 'coffers')) {
+    const nearThreat = capital && state.units.some((u) => u.faction === 'dead' && manhattan(u.x, u.y, capital.x, capital.y) <= 8);
+    const activeClash = army.some((u) => state.units.some((e) => e.faction === 'dead' && isVisible(state, e.x, e.y) && manhattan(u.x, u.y, e.x, e.y) <= 3));
+    if (nearThreat && (r.food || 0) >= 60 && (r.gold || 0) >= 50) issueSunEdict(state, 'warLevy');
+    else if (activeClash && (r.gold || 0) >= 70 && (r.iron || 0) >= 24) issueSunEdict(state, 'sunSteel');
+  }
 
   // Order: ranged first (soften), then melee (finish), then onagers.
   const rank = (u) => (u.type === 'archer' ? 0 : u.type === 'onager' ? 2 : 1);

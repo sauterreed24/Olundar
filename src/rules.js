@@ -3337,7 +3337,64 @@ export function getSunEdictStatus(state) {
   };
 }
 
+export const COFFER_ORDERS = {
+  sunSteel: {
+    id: 'sunSteel',
+    name: 'Forge Sun-Steel',
+    text: 'Spend surplus gold and iron to temper every legion blade before the clash.',
+    preview: 'All Olundaran units deal +2 attack until you end the turn.',
+    cost: { gold: 30, iron: 14 },
+    cooldown: 3
+  },
+  warLevy: {
+    id: 'warLevy',
+    name: 'Emergency Levy',
+    text: 'Open the granaries and war chest to arm an immediate garrison beside Olundar Prime.',
+    preview: 'Muster a ready Spear Guard beside Olundar Prime (needs housing & open ground).',
+    cost: { food: 30, gold: 24 },
+    cooldown: 3
+  }
+};
+
+function cofferCooldownRemaining(state) {
+  const last = state.edicts?.lastCofferTurn || 0;
+  if (!last) return 0;
+  return Math.max(0, 3 - (state.turn - last));
+}
+
+export function getCofferOrderStatus(state) {
+  const visible = hasTrial(state, 'coffers');
+  const cooldown = cofferCooldownRemaining(state);
+  const sunSteelActive = visible && state.edicts?.sunSteelTurn === state.turn;
+  return {
+    visible,
+    cooldown,
+    ready: visible && cooldown <= 0 && state.status === 'playing',
+    activeLabel: sunSteelActive ? COFFER_ORDERS.sunSteel.name : null
+  };
+}
+
 export function canIssueSunEdict(state, edictId) {
+  const coffer = COFFER_ORDERS[edictId];
+  if (coffer) {
+    if (!hasTrial(state, 'coffers')) return { ok: false, reason: 'War Coffers orders require the War Coffers trial.' };
+    if (state.status !== 'playing') return { ok: false, reason: 'War orders can only be issued during an active campaign.' };
+    if (cofferCooldownRemaining(state) > 0) {
+      return { ok: false, reason: `War Coffers cooling down for ${cofferCooldownRemaining(state)} more turn(s).` };
+    }
+    if (!canAfford(state.factions.olundar.resources, coffer.cost)) {
+      return { ok: false, reason: `Need ${formatCost(coffer.cost)} for ${coffer.name}.` };
+    }
+    if (edictId === 'warLevy') {
+      const capital = olundarCapital(state);
+      if (!capital) return { ok: false, reason: 'Olundar Prime must stand to raise a levy.' };
+      const pop = state.factions.olundar.population || 0;
+      const housing = state.factions.olundar.housing || 0;
+      if (pop + 1 > housing) return { ok: false, reason: 'No spare housing for an emergency levy.' };
+      if (!findSpawnNear(state, capital.x, capital.y, 'olundar')) return { ok: false, reason: 'No open ground beside Olundar Prime.' };
+    }
+    return { ok: true, def: coffer, isCoffer: true };
+  }
   const def = SUN_EDICTS[edictId];
   if (!def) return { ok: false, reason: 'Unknown imperial edict.' };
   if (state.status !== 'playing') return { ok: false, reason: 'Edicts can only be issued during an active campaign.' };
@@ -3347,7 +3404,7 @@ export function canIssueSunEdict(state, edictId) {
   if (!canAfford(state.factions.olundar.resources, def.cost)) {
     return { ok: false, reason: `Need ${formatCost(def.cost)} to issue ${def.name}.` };
   }
-  return { ok: true, def };
+  return { ok: true, def, isCoffer: false };
 }
 
 export function issueSunEdict(state, edictId) {
@@ -3355,9 +3412,40 @@ export function issueSunEdict(state, edictId) {
   if (!check.ok) return check;
   const def = check.def;
   payCost(state.factions.olundar.resources, def.cost);
+  if (!state.edicts) state.edicts = { lastIssuedTurn: 0, active: null };
+  let detail = def.preview;
+
+  if (check.isCoffer) {
+    state.edicts.lastCofferTurn = state.turn;
+    if (edictId === 'sunSteel') {
+      state.edicts.sunSteelTurn = state.turn;
+      detail = 'Sun-Steel tempers every Olundaran blade (+2 attack this turn).';
+      addMessage(state, detail, 'good');
+    } else if (edictId === 'warLevy') {
+      const capital = olundarCapital(state);
+      const spawn = capital ? findSpawnNear(state, capital.x, capital.y, 'olundar') : null;
+      if (spawn) {
+        const levy = addUnit(state, 'spearGuard', 'olundar', spawn.x, spawn.y, { name: 'Levy Spear Guard' });
+        state.factions.olundar.population = (state.factions.olundar.population || 0) + 1;
+        state.selectedUnitId = levy.id;
+        state.selectedBuildingId = null;
+        detail = `Emergency Levy musters ${levy.name} at ${spawn.x},${spawn.y}.`;
+        addMessage(state, detail, 'good');
+      }
+    }
+    updateVisibility(state);
+    return {
+      ok: true,
+      reason: `${def.name} issued. ${detail}`,
+      edictId,
+      edictName: def.name,
+      detail,
+      strategicImpact: null
+    };
+  }
+
   state.edicts.lastIssuedTurn = state.turn;
   state.edicts.active = { id: edictId, turn: state.turn };
-  let detail = def.preview;
 
   if (edictId === 'rallyCry') {
     state.factions.olundar.resources.morale = Math.min(12, (state.factions.olundar.resources.morale || 0) + 2);
@@ -3703,6 +3791,7 @@ export function attackBuilding(state, attackerId, buildingId) {
 function calculateBuildingDamage(state, attacker, building) {
   const def = getUnitDef(attacker);
   let damage = def.attack + unitRank(attacker).attack;
+  if (attacker.faction === 'olundar' && hasTrial(state, 'coffers') && state.edicts?.sunSteelTurn === state.turn) damage += 2;
   if (def.tags.includes('siege')) damage += 6;
   if (building.type === 'portal' && !state.flags.bossSlain) {
     damage = Math.max(1, Math.floor(damage / 3));
@@ -3716,6 +3805,7 @@ function calculateUnitDamage(state, attacker, defender) {
   const defenderTile = tileAt(state, defender.x, defender.y);
   const attackerTile = tileAt(state, attacker.x, attacker.y);
   let damage = aDef.attack + unitRank(attacker).attack + chargeBonus(attacker);
+  if (attacker.faction === 'olundar' && hasTrial(state, 'coffers') && state.edicts?.sunSteelTurn === state.turn) damage += 2;
   damage -= dDef.armor;
   damage -= TERRAIN[defenderTile.terrain].defense || 0;
   damage -= defender.fortified || 0;

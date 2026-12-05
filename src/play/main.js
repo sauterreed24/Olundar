@@ -38,6 +38,9 @@ import {
   companySeat,
   comingCompanySeats,
   nextReadyOlundarUnit,
+  COFFER_ORDERS,
+  canIssueSunEdict,
+  getCofferOrderStatus,
   getSunEdictStatus,
   getWarCouncil,
   getCampaignRecap,
@@ -223,7 +226,9 @@ function councilBadge() {
   if (crisis.events.length) return `<span class="tab-badge" title="${crisis.events.length} crisis ruling waiting">${crisis.events.length}</span>`;
   const edicts = getSunEdictStatus(state);
   const canIssue = edicts.ready && Object.values(SUN_EDICTS).some((edict) => canAfford(state.factions.olundar.resources, edict.cost));
-  return canIssue ? '<span class="tab-dot" title="Sun decree ready"></span>' : '';
+  const coffers = getCofferOrderStatus(state);
+  const canSpend = coffers.ready && Object.values(COFFER_ORDERS).some((order) => canIssueSunEdict(state, order.id).ok);
+  return (canIssue || canSpend) ? '<span class="tab-dot" title="Decree ready"></span>' : '';
 }
 
 function diplomacyBadge() {
@@ -711,7 +716,7 @@ function unitCard(unit) {
       <ul class="stats">
         <li><b>${unit.hp}/${unit.maxHp}</b><span>Health</span></li>
         <li><b>${def.move}</b><span>Move</span></li>
-        <li><b>${def.attack + unitRank(unit).attack}</b><span>Attack</span></li>
+        <li><b>${def.attack + unitRank(unit).attack + (mine && getCofferOrderStatus(state).activeLabel ? 2 : 0)}</b><span>Attack</span></li>
         <li><b>${def.range}</b><span>Range</span></li>
       </ul>
       <div class="bar"><span style="width:${Math.round(100 * unit.hp / unit.maxHp)}%"></span></div>
@@ -868,6 +873,7 @@ function councilTab() {
   const crisis = getCrisisCouncil(state);
   const missions = getAftermathMissions(state);
   const edicts = getSunEdictStatus(state);
+  const coffers = getCofferOrderStatus(state);
   const recordText = standingRecordText(state.campaign?.scenarioId || 'founding', state.campaign?.difficultyId || 'standard', activeTrials(state));
   return `
     ${crisis.visible ? crisisCard(crisis) : ''}
@@ -888,6 +894,23 @@ function councilTab() {
         `).join('')}
       </div>
     </section>
+    ${coffers.visible ? `
+    <section class="card">
+      <h2>War coffers <small class="muted">(Trial)</small></h2>
+      <p class="muted">${coffers.ready ? 'Ready.' : `Cooling down for ${coffers.cooldown} turn${coffers.cooldown === 1 ? '' : 's'}.`}${coffers.activeLabel ? ` Active: ${escapeHtml(coffers.activeLabel)}.` : ''}</p>
+      <div class="choice-list">
+        ${Object.values(COFFER_ORDERS).map((order) => {
+          const check = canIssueSunEdict(state, order.id);
+          const hint = !check.ok && coffers.ready && canAfford(state.factions.olundar.resources, order.cost) ? check.reason : (order.preview || order.text);
+          return `
+            <div class="choice-row">
+              ${orderButton({ cmd: 'edict', attrs: `data-edict="${order.id}"`, name: order.name, cost: order.cost, enabled: check.ok })}
+              <small class="choice-hint${!check.ok && coffers.ready ? ' bad' : ''}">${escapeHtml(hint)}</small>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </section>` : ''}
     ${missions.visible ? missionCard(missions) : ''}
   `;
 }
@@ -1788,7 +1811,9 @@ function trialSaveSlotName(current) {
   const diff = current.campaign?.difficultyName || 'Standard';
   const label = trialLabel(current);
   const full = `${label} - ${diff}`;
-  return full.length <= 48 ? full : `${label.replace("Vorgath's ", '')} - ${diff}`;
+  if (full.length <= 48) return full;
+  const shorter = `${label.replace("Vorgath's ", '')} - ${diff}`;
+  return shorter.length <= 48 ? shorter : `${activeTrials(current).join('+')} - ${diff}`;
 }
 
 function saveGame() {

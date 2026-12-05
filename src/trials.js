@@ -18,6 +18,12 @@ export const TRIALS = {
     name: 'Frontier Marches',
     short: 'Marches flank and raid holdings',
     summary: 'From the second march onward, Deadwalker waves rally on northern or southern flank lanes and strike outlying holdings on the way to Olundar Prime.'
+  },
+  coffers: {
+    id: 'coffers',
+    name: 'War Coffers',
+    short: 'Spend surplus gold, iron & food on war orders',
+    summary: 'Unlocks two treasury orders in Council (3-turn cooldown): Forge Sun-Steel (+2 attack this turn for 30 gold, 14 iron) and Emergency Levy (instant Spear Guard at the capital for 30 food, 24 gold).'
   }
 };
 

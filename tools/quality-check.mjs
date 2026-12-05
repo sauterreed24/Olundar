@@ -2309,6 +2309,41 @@ check('audio boot safety and UI modal scroll guards hold', () => {
   assert(playJs.includes('if (!modal.hidden) return;'), 'Gameplay keyboard shortcuts must not fire behind open modals.');
 });
 
+check('War Coffers trial orders are off by default, match combat forecasts, and respect cooldowns', () => {
+  const base = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-coffers' });
+  base.factions.olundar.resources.gold = 200;
+  base.factions.olundar.resources.iron = 100;
+  base.factions.olundar.resources.food = 200;
+  assert(issueSunEdict(base, 'sunSteel').ok === false, 'Default games must reject War Coffers sunSteel order.');
+  assert(issueSunEdict(base, 'warLevy').ok === false, 'Default games must reject War Coffers warLevy order.');
+
+  const game = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-coffers', trials: ['coffers'] });
+  game.factions.olundar.resources.gold = 200;
+  game.factions.olundar.resources.iron = 100;
+  game.factions.olundar.resources.food = 200;
+  const legion = game.units.find((u) => u.faction === 'olundar' && u.type === 'legionary');
+  const foe = addUnit(game, 'boneThrall', 'dead', legion.x + 1, legion.y);
+  const before = forecastUnitAttack(game, legion.id, foe.id);
+  const steel = issueSunEdict(game, 'sunSteel');
+  assert(steel.ok, `Expected sunSteel to succeed in coffers trial: ${steel.reason}`);
+  assert(game.factions.olundar.resources.gold === 170 && game.factions.olundar.resources.iron === 86, 'sunSteel should spend 30 gold and 14 iron.');
+  const during = forecastUnitAttack(game, legion.id, foe.id);
+  assert(during.damage === before.damage + 2, `sunSteel should add +2 forecast damage (${before.damage} -> ${during.damage}).`);
+  const hpBefore = foe.hp;
+  const hit = attackUnit(game, legion.id, foe.id);
+  assert(hit.ok && hit.damage === during.damage && (hpBefore - foe.hp === during.damage || !game.units.includes(foe)), 'Actual sunSteel combat damage must match forecast.');
+  assert(issueSunEdict(game, 'warLevy').ok === false, 'War Coffers orders should share a 3-turn cooldown.');
+
+  for (let i = 0; i < 3 && game.status === 'playing'; i += 1) endTurn(game);
+  const unitsBefore = game.units.length;
+  const popBefore = game.factions.olundar.population;
+  const levy = issueSunEdict(game, 'warLevy');
+  assert(levy.ok, `Expected warLevy to succeed after cooldown: ${levy.reason}`);
+  assert(game.units.length === unitsBefore + 1 && game.factions.olundar.population === popBefore + 1, 'warLevy should muster a Spear Guard and increment population.');
+  const roundTrip = deserializeState(serializeState(game));
+  assert(JSON.stringify(roundTrip.trials) === JSON.stringify(['coffers']), 'War Coffers trial must survive save/load round-trip.');
+});
+
 for (const { name, fn } of checks) {
   try {
     fn();
