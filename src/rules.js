@@ -3755,6 +3755,7 @@ function destroyBuilding(state, buildingId, attackerFaction = null) {
     state.buildings = state.buildings.filter((b) => b.id !== buildingId);
     if (building.type === 'portal') {
       state.flags.portalDestroyed = true;
+      state.flags.portalBreaker = attackerFaction;
       state.status = 'won';
       state.winner = 'olundar';
       addMessage(state, 'The Bone Portal shatters. The Deadwalker invasion is broken. Olundar survives.', 'good');

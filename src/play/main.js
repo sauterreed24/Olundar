@@ -52,7 +52,7 @@ import {
   nextUnitRank,
   canStillMove
 } from '../rules.js';
-import { fallCause, noteCampaignEnd, parseRecords, recordsStorageKey } from '../records.js';
+import { fallCause, formatRecordSummary, noteCampaignEnd, parseRecords, recordsFor, recordsStorageKey, victoryCause } from '../records.js';
 import { TRIALS, TRIAL_SAVE_SLOTS_KEY, activeTrials, isTrialGame, parseTrialIds, trialLabel, trialsFromSearch } from '../trials.js';
 import { createSaveSlot, defaultSaveSlotName, parseSaveSlots, serializeSaveSlots, upsertSaveSlot } from '../saveSlots.js';
 import { initAudioPreference, audioCueForCommand, playAudioCue, toggleAudio, audioIsEnabled, updateAmbientTileSound, updateDynamicMusic } from '../audio.js';
@@ -195,23 +195,40 @@ function renderChrome() {
   renderDock();
 }
 
+function councilBadge() {
+  if (state.status !== 'playing') return '';
+  const crisis = getCrisisCouncil(state);
+  if (crisis.events.length) return `<span class="tab-badge" title="${crisis.events.length} crisis ruling waiting">${crisis.events.length}</span>`;
+  const edicts = getSunEdictStatus(state);
+  const canIssue = edicts.ready && Object.values(SUN_EDICTS).some((edict) => canAfford(state.factions.olundar.resources, edict.cost));
+  return canIssue ? '<span class="tab-dot" title="Sun decree ready"></span>' : '';
+}
+
+function diplomacyBadge() {
+  if (state.status !== 'playing') return '';
+  const ledger = getDiplomacyLedger(state);
+  const ready = ledger.entries.some((entry) => entry.discovered && !entry.atWar && entry.actions.some((action) => !action.disabled && (action.id === 'pact' || action.id === 'trade')));
+  return ready ? '<span class="tab-dot" title="Accord available"></span>' : '';
+}
+
 function renderDock() {
   const glanceText = orderGlance();
   const clock = warClock(state);
   const trialText = trialLabel(state);
+  const onField = tab === 'field';
   dock.innerHTML = `
     <div class="tabs">
       ${tabButton('field', 'Field')}
-      ${tabButton('council', 'Council')}
-      ${tabButton('diplomacy', 'Diplomacy')}
+      ${tabButton('council', 'Council', councilBadge())}
+      ${tabButton('diplomacy', 'Diplomacy', diplomacyBadge())}
       ${tabButton('log', 'Log')}
     </div>
     ${trialText ? `<p class="note trial-pill"><b>Trial:</b> ${escapeHtml(trialText)} · separate saves &amp; records</p>` : ''}
-    <p id="glance" class="glance">${escapeHtml(glanceText)}</p>
-    ${companyRoster()}
-    <p class="aim"><b>${escapeHtml(clock.title)}</b> ${escapeHtml(clock.detail)}</p>
-    ${nextOrder() ? `<p class="note order">${escapeHtml(nextOrder())}</p>` : ''}
-    ${tab === 'field' ? fieldTab() : ''}
+    ${onField ? `<p id="glance" class="glance">${escapeHtml(glanceText)}</p>` : ''}
+    ${onField ? companyRoster() : ''}
+    ${onField ? `<p class="aim"><b>${escapeHtml(clock.title)}</b> ${escapeHtml(clock.detail)}</p>` : ''}
+    ${onField && nextOrder() ? `<p class="note order">${escapeHtml(nextOrder())}</p>` : ''}
+    ${onField ? fieldTab() : ''}
     ${tab === 'council' ? councilTab() : ''}
     ${tab === 'diplomacy' ? diplomacyTab() : ''}
     ${tab === 'log' ? logTab() : ''}
@@ -426,6 +443,7 @@ function openHolding(id) {
   const next = holdings[(index + 1) % holdings.length].building;
   state.selectedBuildingId = next.id;
   state.selectedUnitId = null;
+  tab = 'field';
   clearArmedStrike();
   buildType = null;
   endArmed = false;
@@ -584,7 +602,7 @@ function endingCard() {
     }
   }
   const done = recap.milestones.filter((item) => item.done).length;
-  const cause = fallCause(state);
+  const cause = won ? victoryCause(state) : fallCause(state);
   const next = won ? [] : recap.nextSteps.slice(0, 2);
   return `
     <section class="card ending ${won ? 'good' : 'danger'}">
@@ -813,24 +831,41 @@ function buildHint() {
   return buildType ? '<p class="note">The chip is the yield once the holding stands. Gold brackets mark richer ground. A red wash will not take it.</p>' : '';
 }
 
+function standingRecordText(scenarioId, difficultyId, trials = []) {
+  try {
+    const probe = { campaign: { scenarioId, difficultyId }, trials: parseTrialIds(trials) };
+    const store = parseRecords(localStorage.getItem(recordsStorageKey(probe)));
+    return formatRecordSummary(recordsFor(store, probe));
+  } catch {
+    return '';
+  }
+}
+
 function councilTab() {
   const council = getWarCouncil(state);
   const crisis = getCrisisCouncil(state);
   const missions = getAftermathMissions(state);
   const edicts = getSunEdictStatus(state);
+  const recordText = standingRecordText(state.campaign?.scenarioId || 'founding', state.campaign?.difficultyId || 'standard', activeTrials(state));
   return `
+    ${crisis.visible ? crisisCard(crisis) : ''}
     <section class="card">
       <h2>${escapeHtml(council.headline || 'War council')}</h2>
       ${council.priorities.map((item) => `<p>${escapeHtml(item.text)}</p>`).join('')}
+      ${recordText ? `<p class="note">${escapeHtml(recordText)}</p>` : ''}
     </section>
     <section class="card">
       <h2>Sun decrees</h2>
       <p class="muted">${edicts.ready ? 'Ready.' : `Cooling down for ${edicts.cooldown} turn${edicts.cooldown === 1 ? '' : 's'}.`}${edicts.activeLabel ? ` Active: ${escapeHtml(edicts.activeLabel)}.` : ''}</p>
-      <div class="actions">
-        ${Object.values(SUN_EDICTS).map((edict) => orderButton({ cmd: 'edict', attrs: `data-edict="${edict.id}"`, name: edict.name, cost: edict.cost, enabled: edicts.ready })).join('')}
+      <div class="choice-list">
+        ${Object.values(SUN_EDICTS).map((edict) => `
+          <div class="choice-row">
+            ${orderButton({ cmd: 'edict', attrs: `data-edict="${edict.id}"`, name: edict.name, cost: edict.cost, enabled: edicts.ready })}
+            <small class="choice-hint">${escapeHtml(edict.preview || edict.text)}</small>
+          </div>
+        `).join('')}
       </div>
     </section>
-    ${crisis.visible ? crisisCard(crisis) : ''}
     ${missions.visible ? missionCard(missions) : ''}
   `;
 }
@@ -844,8 +879,17 @@ function crisisCard(crisis) {
         <article>
           <h3>${escapeHtml(event.name)}</h3>
           <p>${escapeHtml(event.text)}</p>
-          <div class="actions">
-            ${event.choices.map((choice) => `<button type="button" data-cmd="crisis" data-event="${event.id}" data-choice="${choice.id}" ${choice.disabled ? 'disabled' : ''}>${escapeHtml(choice.name)}</button>`).join('')}
+          <div class="choice-list">
+            ${event.choices.map((choice) => {
+              const costLabel = choice.costText && choice.costText !== 'free' ? ` · ${choice.costText}` : '';
+              const hint = choice.disabled && choice.disabledReason ? choice.disabledReason : (choice.text || choice.preview || '');
+              return `
+                <div class="choice-row">
+                  <button type="button" data-cmd="crisis" data-event="${escapeHtml(event.id)}" data-choice="${escapeHtml(choice.id)}" ${choice.disabled ? 'disabled' : ''}>${escapeHtml(choice.name)}${escapeHtml(costLabel)}</button>
+                  ${hint ? `<small class="choice-hint${choice.disabled ? ' bad' : ''}">${escapeHtml(hint)}</small>` : ''}
+                </div>
+              `;
+            }).join('')}
           </div>
         </article>
       `).join('')}
@@ -875,9 +919,23 @@ function diplomacyTab() {
         <h2>${escapeHtml(entry.name)}</h2>
         <p class="muted">${escapeHtml(entry.posture.label)} · relation ${entry.relation}</p>
         <p>${escapeHtml(entry.discovered ? entry.advice : 'Not contacted yet.')}</p>
-        ${entry.discovered ? `<div class="actions">
-          ${entry.actions.map((action) => `<button type="button" data-cmd="diplomacy" data-faction="${entry.id}" data-action="${action.id}" ${action.disabled ? 'disabled' : ''}>${escapeHtml(action.name)}</button>`).join('')}
-          ${(entry.fieldOrders || []).map((order) => `<button type="button" data-cmd="order" data-faction="${entry.id}" data-order="${order.id}" ${order.active || order.disabled ? 'disabled' : ''}>${escapeHtml(order.name)}</button>`).join('')}
+        ${entry.discovered ? `<div class="choice-list">
+          ${entry.actions.map((action) => {
+            const costLabel = action.cost && action.cost !== 'free' ? ` · ${action.cost}` : '';
+            const hint = action.disabled && action.disabledReason ? action.disabledReason : (action.note || action.text || '');
+            return `
+              <div class="choice-row">
+                <button type="button" data-cmd="diplomacy" data-faction="${escapeHtml(entry.id)}" data-action="${escapeHtml(action.id)}" ${action.disabled ? 'disabled' : ''}>${escapeHtml(action.name)}${escapeHtml(costLabel)}</button>
+                ${hint ? `<small class="choice-hint${action.disabled ? ' bad' : ''}">${escapeHtml(hint)}</small>` : ''}
+              </div>
+            `;
+          }).join('')}
+          ${(entry.fieldOrders || []).map((order) => `
+            <div class="choice-row">
+              <button type="button" data-cmd="order" data-faction="${escapeHtml(entry.id)}" data-order="${escapeHtml(order.id)}" ${order.active || order.disabled ? 'disabled' : ''}>${escapeHtml(order.name)}${order.active ? ' (active)' : ''}</button>
+              ${order.text ? `<small class="choice-hint">${escapeHtml(order.text)}</small>` : ''}
+            </div>
+          `).join('')}
         </div>` : ''}
       </section>
     `).join('')}
@@ -889,8 +947,8 @@ function logTab() {
   return `<section class="card log">${lines.map((message) => `<p class="${escapeHtml(message.tone || 'info')}"><b>T${message.turn}</b> ${escapeHtml(message.text)}</p>`).join('') || '<p>No messages yet.</p>'}</section>`;
 }
 
-function tabButton(id, label) {
-  return `<button type="button" data-cmd="tab" data-tab="${id}" ${tab === id ? 'class="armed"' : ''}>${label}</button>`;
+function tabButton(id, label, badge = '') {
+  return `<button type="button" data-cmd="tab" data-tab="${id}" ${tab === id ? 'class="armed"' : ''}>${label}${badge}</button>`;
 }
 
 function onDockClick(event) {
@@ -1043,6 +1101,7 @@ function actOnTile(tile, pointerType = 'mouse') {
   if (visibleUnit?.faction === 'olundar') {
     state.selectedUnitId = visibleUnit.id;
     state.selectedBuildingId = null;
+    tab = 'field';
     buildType = null;
     playAudioCue('select');
     board.ensureVisible(visibleUnit.x, visibleUnit.y);
@@ -1053,6 +1112,7 @@ function actOnTile(tile, pointerType = 'mouse') {
   if (visibleBuilding?.faction === 'olundar') {
     state.selectedBuildingId = visibleBuilding.id;
     state.selectedUnitId = null;
+    tab = 'field';
     buildType = null;
     playAudioCue('select');
     board.ensureVisible(visibleBuilding.x, visibleBuilding.y);
@@ -1534,6 +1594,7 @@ function requestEndTurn() {
       if (city) board.glideTo(city.x, city.y);
     }
   }
+  if (state.status !== 'playing') tab = 'field';
   renderChrome();
   ledgerPulse = new Set();
   freshCompany = new Set();
@@ -1590,6 +1651,7 @@ function selectNext() {
   const next = ready[(index + 1) % ready.length];
   state.selectedUnitId = next.id;
   state.selectedBuildingId = null;
+  tab = 'field';
   board.ensureVisible(next.x, next.y);
   board.play({ kind: 'beckon', unitId: next.id, duration: 460 });
   renderChrome();
@@ -1604,6 +1666,7 @@ function takeSeat(unitId) {
   const keeps = Boolean(approachFor(state, unit, held));
   state.selectedUnitId = unit.id;
   state.selectedBuildingId = keeps ? held.id : null;
+  tab = 'field';
   buildType = null;
   endArmed = false;
   board.ensureVisible(unit.x, unit.y);
@@ -1618,6 +1681,7 @@ function takeComing(buildingId) {
   if (!building?.queue?.length || building.turnsLeft > 0) return;
   state.selectedBuildingId = building.id;
   state.selectedUnitId = null;
+  tab = 'field';
   buildType = null;
   endArmed = false;
   board.ensureVisible(building.x, building.y);
@@ -1760,6 +1824,7 @@ function openNewGame() {
           </label>
         `).join('')}
       </fieldset>
+      <p id="newRecord" class="note"></p>
       <div class="actions">
         <button type="submit" class="primary">Start</button>
         <button type="button" data-close="1">Close</button>
@@ -1768,11 +1833,19 @@ function openNewGame() {
   `;
   // A procedural scenario is meant to be new each time, so it starts on a fresh map.
   const form = modal.querySelector('#newGame');
+  const recordEl = form.querySelector('#newRecord');
+  const syncRecord = () => {
+    const data = new FormData(form);
+    if (recordEl) recordEl.textContent = standingRecordText(data.get('scenario') || 'founding', data.get('difficulty') || 'standard', data.getAll('trial'));
+  };
   form.elements.scenario.addEventListener('change', () => {
     const picked = SCENARIOS[form.elements.scenario.value];
     form.elements.map.value = picked?.procedural && !picked.challenge ? 'fresh' : 'scenario';
+    syncRecord();
   });
-  modal.querySelector('#newGame').addEventListener('submit', (event) => {
+  form.addEventListener('change', syncRecord);
+  syncRecord();
+  form.addEventListener('submit', (event) => {
     event.preventDefault();
     const data = new FormData(event.target);
     const scenario = SCENARIOS[data.get('scenario')] || SCENARIOS.founding;
@@ -1784,6 +1857,7 @@ function openNewGame() {
       seed: campaignSeedFor(scenario, data.get('map'), data.get('seed')),
       trials
     });
+    tab = 'field';
     buildType = null;
     clearArmedStrike();
     endArmed = false;
@@ -1825,6 +1899,7 @@ function onModalClick(event) {
   // Undo must not reach back into the campaign that was open before the load.
   getCommandHistory().clear();
   modal.hidden = true;
+  tab = 'field';
   clearArmedStrike();
   buildType = null;
   endArmed = false;

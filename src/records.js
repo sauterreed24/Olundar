@@ -93,6 +93,28 @@ export function fallCause(state) {
   return `On the last night ${parts.join(', and ')} against Olundar's holdings, and the capital fell.`;
 }
 
+// Note when an allied living faction landed the final blow on the Bone Portal.
+export function victoryCause(state) {
+  if (state.status !== 'won') return null;
+  let breaker = state.flags?.portalBreaker || null;
+  if (!breaker) {
+    const blow = (state.turnEvents || []).find((event) => event.kind === 'strike' && event.targetType === 'portal' && event.lethal);
+    breaker = blow?.attackerFaction || null;
+  }
+  if (!breaker || breaker === 'olundar') return null;
+  const name = state.factions?.[breaker]?.name || 'An allied host';
+  return `${name} struck the final blow that shattered the Bone Portal.`;
+}
+
+export function formatRecordSummary(entry) {
+  if (!entry || (!entry.wins && !entry.losses)) return 'No finished campaigns yet for this setup.';
+  const parts = [];
+  if (entry.fastestWin !== null) parts.push(`fastest victory turn ${entry.fastestWin}`);
+  if (entry.longestStand !== null) parts.push(`longest stand turn ${entry.longestStand}`);
+  const tally = `${entry.wins}W–${entry.losses}L`;
+  return parts.length ? `Personal best: ${parts.join(' · ')} (${tally}).` : `Record: ${tally}.`;
+}
+
 function count(value) {
   return Number.isInteger(value) && value > 0 ? value : 0;
 }

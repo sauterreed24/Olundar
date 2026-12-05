@@ -305,15 +305,72 @@ button.primary, button.armed {
 .tabs { margin-bottom: 0.7rem; }
 
 .tabs button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
   font-family: var(--sans);
   font-size: 0.78rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
+.tab-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.05rem;
+  height: 1.05rem;
+  padding: 0 0.25rem;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1;
+  background: var(--crimson);
+  color: #fff6e6;
+}
+
+.tabs button.armed .tab-badge {
+  background: #f0c866;
+  color: #2d1208;
+}
+
+.tab-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: #c78620;
+  box-shadow: 0 0 0 1px rgba(45, 22, 8, 0.25);
+}
+
+.tabs button.armed .tab-dot {
+  background: #f0c866;
+}
+
 .actions { display: grid; }
 
 .actions button { text-align: left; }
+
+.choice-list {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.choice-row {
+  display: grid;
+  gap: 0.18rem;
+}
+
+.choice-row button { text-align: left; }
+
+.choice-hint {
+  font-family: var(--sans);
+  font-size: 0.76rem;
+  line-height: 1.32;
+  color: var(--ink-soft);
+  padding: 0 0.15rem;
+}
+
+.choice-hint.bad { color: var(--crimson); }
 
 .card {
   background: linear-gradient(180deg, rgba(255, 252, 246, 0.96), rgba(244, 232, 208, 0.96));
