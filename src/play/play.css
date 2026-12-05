@@ -362,7 +362,7 @@ button.primary, button.armed {
   font-size: 0.66rem;
   font-weight: 700;
   line-height: 1;
-  background: var(--crimson);
+  background: var(--danger);
   color: #fff6e6;
 }
 
@@ -392,6 +392,16 @@ button.primary, button.armed {
   gap: 0.5rem;
 }
 
+.demand-list {
+  margin-bottom: 0.55rem;
+}
+
+.demand-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
 .choice-row {
   display: grid;
   gap: 0.18rem;
@@ -403,11 +413,11 @@ button.primary, button.armed {
   font-family: var(--sans);
   font-size: 0.76rem;
   line-height: 1.32;
-  color: var(--ink-soft);
+  color: var(--muted);
   padding: 0 0.15rem;
 }
 
-.choice-hint.bad { color: var(--crimson); }
+.choice-hint.bad { color: var(--danger); }
 
 .card {
   background: linear-gradient(180deg, rgba(255, 252, 246, 0.96), rgba(244, 232, 208, 0.96));

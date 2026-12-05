@@ -991,14 +991,14 @@ function diplomacyTab() {
         ? `<p class="note${mem.tone === 'danger' ? ' danger' : ''}">Oaths ${mem.promises} · Grievances ${mem.grievances} — ${escapeHtml(mem.summary)}</p>`
         : '';
       const demandsHtml = entry.discovered && (entry.demands || []).length ? `
-        <div class="choice-list">
+        <div class="choice-list demand-list">
           ${entry.demands.map((demand) => {
             const costLabel = demand.cost && demand.cost !== 'free' ? ` · ${demand.cost}` : '';
             const hint = demand.disabled && demand.disabledReason ? demand.disabledReason : (demand.preview || demand.text || '');
             return `
               <div class="choice-row">
                 <p class="note danger"><b>Demand: ${escapeHtml(demand.name)}</b> — ${escapeHtml(demand.text)}</p>
-                <div class="tabs">
+                <div class="demand-actions">
                   <button type="button" class="primary" data-cmd="demand" data-faction="${escapeHtml(entry.id)}" data-demand="${escapeHtml(demand.id)}" data-choice="answer" ${demand.disabled ? 'disabled' : ''}>Answer${escapeHtml(costLabel)}</button>
                   <button type="button" data-cmd="demand" data-faction="${escapeHtml(entry.id)}" data-demand="${escapeHtml(demand.id)}" data-choice="ignore">Ignore</button>
                 </div>
@@ -1051,14 +1051,20 @@ function diplomacyTab() {
   `;
 }
 
+const WAR_LOG_RE = /\b(hits|hit|struck|strikes|destroyed|falls|fell|counterblow|march|marches|surge|surges|raid|raids|barrow|vorgath|portal|blight|fortifies|scarred|veteran|siege|deadwalker|necropolis|ash)\b/i;
+
+function isWarMessage(message) {
+  return message.tone === 'danger' || message.tone === 'bad' || WAR_LOG_RE.test(message.text || '');
+}
+
 function logTab() {
   const matches = (message) => {
-    if (logFilter === 'war') return message.tone === 'danger' || message.tone === 'bad';
-    if (logFilter === 'realm') return message.tone === 'good';
+    if (logFilter === 'war') return isWarMessage(message);
+    if (logFilter === 'realm') return !isWarMessage(message);
     return true;
   };
   const lines = state.messages.filter(matches).slice(0, 36);
-  const empty = logFilter === 'war' ? 'No war dispatches yet.' : logFilter === 'realm' ? 'No realm milestones yet.' : 'No messages yet.';
+  const empty = logFilter === 'war' ? 'No war dispatches yet.' : logFilter === 'realm' ? 'No realm dispatches yet.' : 'No messages yet.';
   const filterBtn = (id, label) => `<button type="button" data-cmd="log-filter" data-filter="${id}" ${logFilter === id ? 'class="armed"' : ''}>${label}</button>`;
   return `
     <section class="card log">
@@ -1348,7 +1354,7 @@ function run(command, options = {}) {
   }
   if (nextUnit) text = `${text} ${nextUnit.name} is next.`;
   if (command.type === 'move' && result?.strikeReady) text = `${text} A foe is in reach: strike now, or fortify.`;
-  notice(text, result?.ok === false ? 'bad' : 'good');
+  notice(text, result?.ok === false || result?.outcome?.tone === 'danger' ? 'bad' : 'good');
   const focus = state.units.find((unit) => unit.id === state.selectedUnitId) || state.buildings.find((building) => building.id === state.selectedBuildingId);
   if (focus) board.ensureVisible(focus.x, focus.y);
   if (state.status !== 'playing') tab = 'field';
@@ -1930,6 +1936,7 @@ function saveGame() {
 }
 
 function openLoad() {
+  dismissNotice();
   const slots = parseSaveSlots(localStorage.getItem(SAVE_SLOTS_KEY));
   const trialSlots = parseSaveSlots(localStorage.getItem(TRIAL_SAVE_SLOTS_KEY));
   modal.hidden = false;
@@ -1946,6 +1953,7 @@ function openLoad() {
 }
 
 function openNewGame() {
+  dismissNotice();
   const defaultTrials = new Set(initialTrials);
   modal.hidden = false;
   modal.innerHTML = `
@@ -2009,6 +2017,7 @@ function openNewGame() {
       trials
     });
     tab = 'field';
+    logFilter = 'all';
     buildType = null;
     clearArmedStrike();
     endArmed = false;
@@ -2051,6 +2060,7 @@ function onModalClick(event) {
   getCommandHistory().clear();
   modal.hidden = true;
   tab = 'field';
+  logFilter = 'all';
   clearArmedStrike();
   buildType = null;
   endArmed = false;
@@ -2062,16 +2072,19 @@ function onModalClick(event) {
   paint();
 }
 
+function dismissNotice() {
+  window.clearTimeout(notice.timer);
+  const toast = document.querySelector('#toast');
+  if (toast) toast.classList.remove('show');
+}
+
 function notice(text, tone = 'info') {
   let toast = document.querySelector('#toast');
   if (!toast) {
     toast = document.createElement('p');
     toast.id = 'toast';
     toast.title = 'Tap to dismiss';
-    toast.addEventListener('click', () => {
-      window.clearTimeout(notice.timer);
-      toast.classList.remove('show');
-    });
+    toast.addEventListener('click', dismissNotice);
     document.body.appendChild(toast);
   }
   toast.className = `toast show ${tone}`;

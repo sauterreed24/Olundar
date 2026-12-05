@@ -2358,9 +2358,11 @@ check('Round 7 Diplomacy promises/demands, Danger Zone overlay, and Log filters 
   const playJs = readProjectFile('src/play/main.js');
   assert(playJs.includes('diplomacyPromiseCommand') && playJs.includes('promiseDemandCommand'), 'Play UI must wire diplomacy promises and demands through Command.execute.');
   assert(playJs.includes('toggleDangerZone') && playJs.includes('#dangerToggle'), 'Play UI must expose the Enemy Danger Zone toggle.');
-  assert(playJs.includes('log-filter') && playJs.includes("toast.classList.remove('show')"), 'Play UI must expose Log filters and tap-to-dismiss toast.');
+  assert(playJs.includes('log-filter') && playJs.includes("toast.classList.remove('show')") && playJs.includes('dismissNotice()'), 'Play UI must expose Log filters, tap-to-dismiss toast, and modal toast dismissal.');
   const boardJs = readProjectFile('src/play/board.js');
-  assert(boardJs.includes('export function dangerZone(state)') && boardJs.includes('ensureDanger('), 'Board must compute and cache the visible enemy danger zone.');
+  assert(boardJs.includes('export function dangerZone(state)') && boardJs.includes('ensureDanger(') && boardJs.includes('enemyReachOrigins('), 'Board must compute and cache exact AI danger zone reach.');
+  const css = readProjectFile('src/play/play.css');
+  assert(!css.includes('var(--crimson)') && !css.includes('var(--ink-soft)'), 'play.css must not reference undefined CSS variables --crimson or --ink-soft.');
   const html = readProjectFile('index.html');
   assert(html.includes('id="dangerToggle"'), 'index.html must include the #dangerToggle map control.');
 });

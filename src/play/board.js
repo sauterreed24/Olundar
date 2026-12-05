@@ -195,19 +195,53 @@ export function movementField(state, unit) {
   return costs;
 }
 
+function enemyReachOrigins(state, enemy, capital) {
+  const origins = [{ x: enemy.x, y: enemy.y }];
+  const isMarchingDead = enemy.faction === 'dead' && Boolean(enemy.march);
+  if (!isMarchingDead) {
+    // Non-marching Deadwalkers and hostile living units step at most 1 tile via aiMoveToward.
+    for (const next of neighbors4(enemy.x, enemy.y)) {
+      if (canEnter(state, enemy, next.x, next.y)) origins.push(next);
+    }
+    return origins;
+  }
+  // Marching Deadwalkers get +1 forced-march bonus when > 12 tiles from Olundar Prime
+  // and can route through friendly Deadwalkers, landing on open tiles.
+  const bonus = capital && (Math.abs(enemy.x - capital.x) + Math.abs(enemy.y - capital.y)) > 12 ? 1 : 0;
+  const range = effectiveMoveRange(state, enemy) + bonus;
+  const costs = new Map([[key(enemy.x, enemy.y), 0]]);
+  const queue = [{ x: enemy.x, y: enemy.y, cost: 0 }];
+  while (queue.length) {
+    queue.sort((a, b) => a.cost - b.cost);
+    const current = queue.shift();
+    for (const next of neighbors4(current.x, current.y)) {
+      const tile = tileAt(state, next.x, next.y);
+      if (!tile || !TERRAIN[tile.terrain]?.passable) continue;
+      const building = state.buildings.find((b) => b.x === next.x && b.y === next.y);
+      if (building && isEnemy(state, enemy.faction, building.faction)) continue;
+      const other = state.units.find((u) => u.x === next.x && u.y === next.y);
+      if (other && other.id !== enemy.id && other.faction !== enemy.faction) continue;
+      const step = Math.min(moveCostFor(state, enemy, next.x, next.y, current), range);
+      const cost = current.cost + step;
+      if (cost > range) continue;
+      const id = key(next.x, next.y);
+      if (costs.has(id) && costs.get(id) <= cost) continue;
+      costs.set(id, cost);
+      queue.push({ x: next.x, y: next.y, cost });
+      if (!other || other.id === enemy.id) origins.push(next);
+    }
+  }
+  return origins;
+}
+
 export function dangerZone(state) {
   const tiles = new Set();
+  const capital = state.buildings.find((b) => b.faction === 'olundar' && b.type === 'city') || null;
   for (const enemy of state.units) {
     if (!isEnemy(state, 'olundar', enemy.faction) || !isVisible(state, enemy.x, enemy.y)) continue;
     const def = UNIT_TYPES[enemy.type];
     const atkRange = def?.range || 1;
-    const probe = { ...enemy, hasActed: false, moved: false };
-    const reach = movementField(state, probe);
-    const origins = [{ x: enemy.x, y: enemy.y }];
-    for (const id of reach.keys()) {
-      const [x, y] = id.split(',').map(Number);
-      origins.push({ x, y });
-    }
+    const origins = enemyReachOrigins(state, enemy, capital);
     for (const origin of origins) {
       for (let dy = -atkRange; dy <= atkRange; dy += 1) {
         const span = atkRange - Math.abs(dy);
@@ -330,6 +364,7 @@ export function createBoard(canvas) {
     view.camX = clamp(x - cols / 2 + 0.5, 0, Math.max(0, MAP_WIDTH - cols));
     view.camY = clamp(y - rows / 2 + 0.5, 0, Math.max(0, MAP_HEIGHT - rows));
     view.cacheKey = '';
+    view.dangerKey = '';
     return layout();
   }
 
@@ -460,8 +495,8 @@ export function createBoard(canvas) {
 
   function ensureDanger(state, enabled, seen, revealed) {
     if (!enabled) return null;
-    const wars = Object.entries(state.factions?.olundar?.atWar || {}).filter(([, v]) => v).map(([k]) => k).join(',');
-    const id = `${state.turn}|${seen}|${revealed}|${wars}|${state.buildings.length}|${state.units.map((u) => `${u.id}:${u.faction}:${u.x},${u.y}`).join(';')}`;
+    const foes = Object.keys(state.factions || {}).filter((id) => id !== 'olundar' && isEnemy(state, 'olundar', id)).join(',');
+    const id = `${state.seed}|${state.turn}|${seen}|${revealed}|${foes}|${state.buildings.length}|${state.units.map((u) => `${u.id}:${u.faction}:${u.type}:${u.march ? 1 : 0}:${u.x},${u.y}`).join(';')}`;
     if (id !== view.dangerKey) {
       view.dangerKey = id;
       view.danger = dangerZone(state);
