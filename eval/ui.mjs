@@ -237,6 +237,29 @@ await step('On desktop and phones every resource readout fits, and the phone doc
   }
 });
 
+await step('Trials switch on via New dialog or ?try= and keep saves separate from normal progress', async () => {
+  const beforeSlots = await page.evaluate(() => localStorage.getItem('olundar.deadwalker.prototype.saveSlots') || '');
+  await page.click('#newTop');
+  await page.waitForSelector('#modal input[name="trial"][value="court"]');
+  await page.check('#modal input[name="trial"][value="court"]');
+  await page.click('#modal button.primary');
+  await page.waitForTimeout(300);
+  const dockText = await page.$eval('#dock', (el) => el.innerText);
+  assert(dockText.includes("Vorgath's Court"), `Expected Trial badge in dock, saw: ${dockText.slice(0, 200)}`);
+  await page.click('#saveTop');
+  await page.waitForTimeout(200);
+  const afterSlots = await page.evaluate(() => localStorage.getItem('olundar.deadwalker.prototype.saveSlots') || '');
+  const trialSlots = await page.evaluate(() => localStorage.getItem('olundar.deadwalker.trialSaveSlots') || '');
+  assert(afterSlots === beforeSlots, 'Saving a trial game must not modify normal saveSlots.');
+  assert(trialSlots.includes("Vorgath's Court"), 'Saving a trial game should write to trialSaveSlots.');
+  // Reset back to normal non-trial campaign
+  await page.click('#newTop');
+  await page.waitForSelector('#modal input[name="trial"][value="court"]');
+  await page.uncheck('#modal input[name="trial"][value="court"]');
+  await page.click('#modal button.primary');
+  await page.waitForTimeout(300);
+});
+
 await step('No page errors', async () => {
   assert(!errors.length, errors.join(' | '));
 });

@@ -16,7 +16,8 @@ import {
   trainCommand
 } from '../src/engine/commands.js';
 import { makeRng } from '../src/map.js';
-import { RECORDS_KEY, fallCause, noteCampaignEnd, parseRecords, recordsFor } from '../src/records.js';
+import { RECORDS_KEY, fallCause, noteCampaignEnd, parseRecords, recordKey, recordsFor, recordsStorageKey } from '../src/records.js';
+import { TRIAL_RECORDS_KEY, TRIAL_SAVE_SLOTS_KEY, isTrialGame, parseTrialIds, trialsFromSearch } from '../src/trials.js';
 import { referenceFindPath } from '../eval/reference/find-path.mjs';
 import { DEFAULT_SETTINGS, MAP_SCALE_PRESETS, MOTION_MODES, normalizeSettings, validateSettingsConfig } from '../src/settings.js';
 import { DEFAULT_COSMETIC_PROFILE, cosmeticStyleForUnit, normalizeCosmeticProfile, readCosmeticProfile, saveCosmeticProfile, setSelectedCosmetics, updateCosmeticProfileFromState, validateCosmeticsConfig } from '../src/cosmetics.js';
@@ -2254,6 +2255,45 @@ check('play UI uses valid per-command audio cues and drives the soundscape', () 
     assert(cue !== 'ui' && Boolean(AUDIO_CUES[cue]), `Command "${type}" should map to a dedicated valid cue, got "${cue}".`);
   }
   assert(audioCueForCommand('move', { ok: false }) === 'error', 'Failed commands should map to the error cue.');
+});
+
+check('trials are off by default, keep saves and records isolated, and enforce court and raiders rules', () => {
+  assert(TRIAL_RECORDS_KEY !== RECORDS_KEY, 'Trial records must use a separate storage key.');
+  assert(TRIAL_SAVE_SLOTS_KEY !== 'olundar.deadwalker.prototype.saveSlots' && TRIAL_SAVE_SLOTS_KEY !== 'olundar.deadwalker.prototype.save', 'Trial saves must use a separate storage key.');
+  assert(JSON.stringify(trialsFromSearch('?try=court,bogus&try=raiders')) === JSON.stringify(['court', 'raiders']), 'URL parser should keep only valid trial IDs in canonical order.');
+  const base = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-trial-check' });
+  assert(!isTrialGame(base) && !('trials' in base), 'Default games must not enable trials.');
+  assert(recordsStorageKey(base) === RECORDS_KEY, 'Default games must use the main records key.');
+
+  const court = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-trial-check', trials: ['court'] });
+  assert(isTrialGame(court) && recordsStorageKey(court) === TRIAL_RECORDS_KEY, 'Trial games must route records to TRIAL_RECORDS_KEY.');
+  assert(recordKey(court) !== recordKey(base), 'Trial record keys must not collide with standard record keys.');
+  const portal = court.buildings.find((b) => b.type === 'portal');
+  let courtMaxWander = 0;
+  let baseMaxWander = 0;
+  for (let i = 0; i < 36 && court.status === 'playing' && base.status === 'playing'; i += 1) {
+    endTurn(court);
+    endTurn(base);
+    const cb = court.units.find((u) => u.type === 'lichBoss');
+    const bb = base.units.find((u) => u.type === 'lichBoss');
+    if (cb) courtMaxWander = Math.max(courtMaxWander, Math.abs(cb.x - portal.x) + Math.abs(cb.y - portal.y));
+    if (bb) baseMaxWander = Math.max(baseMaxWander, Math.abs(bb.x - portal.x) + Math.abs(bb.y - portal.y));
+  }
+  assert(courtMaxWander <= 6, `Court trial must keep Vorgath within 6 tiles of the portal, saw ${courtMaxWander}.`);
+  assert(baseMaxWander > 6, `Without court trial, Vorgath should still behave as before (saw wander ${baseMaxWander}).`);
+
+  const roundTrip = deserializeState(serializeState(court));
+  assert(JSON.stringify(roundTrip.trials) === JSON.stringify(['court']), 'Saving and loading a trial game must preserve its active trials.');
+
+  const raiders = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-raiders-check', trials: ['raiders'] });
+  const capital = raiders.buildings.find((b) => b.faction === 'olundar' && b.type === 'city');
+  addBuilding(raiders, 'outpost', 'olundar', capital.x + 5, capital.y + 4, { complete: true, name: 'South Watch' });
+  let targetedHolding = false;
+  for (let i = 0; i < 30 && raiders.status === 'playing'; i += 1) {
+    endTurn(raiders);
+    if (raiders.units.some((u) => u.faction === 'dead' && u.march && u.marchTargetId)) targetedHolding = true;
+  }
+  assert(targetedHolding, 'Raiders trial should assign later marches to outlying Olundar holdings.');
 });
 
 for (const { name, fn } of checks) {

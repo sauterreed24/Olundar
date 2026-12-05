@@ -1,11 +1,19 @@
 // Personal campaign records, kept per scenario and difficulty on this device:
 // the fastest victory and the longest stand in defeat. Stored under their own
 // key, apart from save slots, so they never touch saved campaigns.
+import { activeTrials, isTrialGame, TRIAL_RECORDS_KEY } from './trials.js';
+
 export const RECORDS_KEY = 'olundar.deadwalker.records';
 const NOTED_MAX = 200;
 
+export function recordsStorageKey(state) {
+  return isTrialGame(state) ? TRIAL_RECORDS_KEY : RECORDS_KEY;
+}
+
 export function recordKey(state) {
-  return `${state.campaign?.scenarioId || 'founding'}:${state.campaign?.difficultyId || 'standard'}`;
+  const base = `${state.campaign?.scenarioId || 'founding'}:${state.campaign?.difficultyId || 'standard'}`;
+  const trials = activeTrials(state);
+  return trials.length ? `${base}+${trials.join(',')}` : base;
 }
 
 export function parseRecords(raw) {

@@ -765,3 +765,40 @@ button.primary, button.armed {
 .card.ending .record { margin: 0.4rem 0; color: var(--ink, inherit); }
 .card.ending.good h2 { color: #2f5a1e; }
 .card.ending.danger h2 { color: var(--danger); }
+
+.trial-pill {
+  margin: 0 0 0.5rem;
+  padding: 0.3rem 0.5rem;
+  background: rgba(161, 98, 7, 0.14);
+  border-left: 3px solid var(--gold);
+  color: #4a2a0e;
+  font-size: 0.78rem;
+}
+
+.trials-box {
+  margin: 0;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid rgba(90, 58, 28, 0.24);
+  border-radius: 2px;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.trials-box legend {
+  font-weight: 700;
+  padding: 0 0.25rem;
+  font-size: 0.9rem;
+}
+
+.dialog label.trial-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  font-weight: 400;
+  font-family: var(--sans);
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.dialog label.trial-opt input { margin-top: 0.16rem; flex: none; }
+.dialog label.trial-opt b { display: block; color: var(--ink); }

@@ -20,6 +20,7 @@ import {
   WAR_AIMS
 } from './content.js';
 import { generateWorld, idx, inBounds, makeRng, manhattan, neighbors4, xy } from './map.js';
+import { hasTrial, parseTrialIds } from './trials.js';
 
 const LIVING_DIPLOMACY_FACTIONS = ['dawn', 'veyr', 'mire'];
 const DIPLOMACY_MEMORY_MAX = 12;
@@ -102,6 +103,7 @@ export function createGame(seed = `Olundar-${new Date().getFullYear()}`, options
     objectives: campaignObjectives(campaign.scenario),
     messages: []
   };
+  if (campaign.trials.length) state.trials = campaign.trials;
 
   placeInitialWorld(state);
   applyCampaignSetup(state, campaign);
@@ -118,11 +120,13 @@ function normalizeCampaignConfig(seedOrConfig, options = {}) {
   const difficulty = DIFFICULTY_PRESETS[difficultyId] || DIFFICULTY_PRESETS.standard;
   const seed = challenge?.seed || raw.seed || baseScenario.seed || `Olundar-${new Date().getFullYear()}`;
   const scenario = baseScenario.procedural ? createProceduralScenario(seed, baseScenario, difficulty) : baseScenario;
+  const trials = parseTrialIds(raw.trials);
   return {
     seed,
     scenario,
     difficulty,
-    challenge
+    challenge,
+    trials
   };
 }
 
@@ -407,6 +411,9 @@ const PROCEDURAL_STARTING_BOONS = [
 ];
 
 function normalizeCampaignState(state) {
+  const normalizedTrials = parseTrialIds(state.trials);
+  if (normalizedTrials.length) state.trials = normalizedTrials;
+  else if ('trials' in state) delete state.trials;
   if (!Array.isArray(state.diplomacyLog)) state.diplomacyLog = [];
   normalizeDiplomacyMemory(state);
   if (!state.flags) state.flags = {};
@@ -4468,6 +4475,10 @@ function runDeadwalkerTurn(state) {
       if (!aiTryAttack(state, unit, quarry) && stuck) aiTryAttack(state, unit, { priorityUnitType: 'onager' });
       continue;
     }
+    if (hasTrial(state, 'court') && unit.type === 'lichBoss') {
+      runVorgathCourtTurn(state, unit);
+      continue;
+    }
     const acted = aiTryAttack(state, unit);
     if (acted) continue;
     const target = nearestLivingTarget(state, unit.x, unit.y);
@@ -4541,13 +4552,64 @@ function advanceDeadwalkerMarch(state, pressure) {
   return dispatched;
 }
 
+const VORGATH_COURT_RADIUS = 6;
+
+function runVorgathCourtTurn(state, boss) {
+  if (aiTryAttack(state, boss)) return;
+  const portal = state.buildings.find((b) => b.type === 'portal');
+  if (!portal) {
+    const target = nearestLivingTarget(state, boss.x, boss.y);
+    if (target) aiMoveToward(state, boss, target.x, target.y);
+    aiTryAttack(state, boss);
+    return;
+  }
+  const intruder = nearestLivingTarget(state, portal.x, portal.y, VORGATH_COURT_RADIUS);
+  const goal = intruder ? { x: intruder.x, y: intruder.y } : (manhattan(boss.x, boss.y, portal.x, portal.y) > 2 ? portal : null);
+  if (goal) {
+    const def = getUnitDef(boss);
+    const options = neighbors4(boss.x, boss.y)
+      .filter((p) => canEnter(state, boss, p.x, p.y))
+      .filter((p) => manhattan(p.x, p.y, portal.x, portal.y) <= VORGATH_COURT_RADIUS || manhattan(p.x, p.y, portal.x, portal.y) < manhattan(boss.x, boss.y, portal.x, portal.y))
+      .map((p) => ({ ...p, cost: Math.min(moveCostFor(state, boss, p.x, p.y, boss), def.move), dist: manhattan(p.x, p.y, goal.x, goal.y) }))
+      .filter((p) => p.cost <= def.move)
+      .sort((a, b) => (a.dist + a.cost * 0.2) - (b.dist + b.cost * 0.2));
+    if (options[0] && options[0].dist < manhattan(boss.x, boss.y, goal.x, goal.y)) {
+      boss.x = options[0].x;
+      boss.y = options[0].y;
+      boss.hasActed = true;
+    }
+  }
+  aiTryAttack(state, boss);
+}
+
+function raidersMarchTarget(state, capital, origin, camp) {
+  if (!hasTrial(state, 'raiders') || camp.marchesSent < 1) return null;
+  const holdings = state.buildings.filter((b) => (
+    b.faction === 'olundar'
+    && b.type !== 'road'
+    && b.type !== 'city'
+    && manhattan(b.x, b.y, capital.x, capital.y) >= 3
+  ));
+  if (!holdings.length) return null;
+  const defendersNear = (b) => state.units.filter((u) => u.faction === 'olundar' && u.type !== 'engineer' && manhattan(u.x, u.y, b.x, b.y) <= 3).length;
+  holdings.sort((a, b) => (
+    defendersNear(a) - defendersNear(b)
+    || a.hp - b.hp
+    || (origin ? manhattan(a.x, a.y, origin.x, origin.y) - manhattan(b.x, b.y, origin.x, origin.y) : 0)
+  ));
+  return holdings[0] || null;
+}
+
 function dispatchDeadwalkerMarch(state, config, camp) {
   const capital = olundarCapital(state);
   if (!capital) return 0;
   const size = marchSizeFor(state, config, camp);
   let mustered = 0;
   const origin = forwardDeadwork(state, capital);
-  const rally = marchRallyPoint(state, origin || capital, capital);
+  const raidTarget = raidersMarchTarget(state, capital, origin, camp);
+  const marchGoal = raidTarget || capital;
+  const flankLane = hasTrial(state, 'raiders') && camp.marchesSent >= 1 ? (camp.marchesSent % 2 === 1 ? -1 : 1) : 0;
+  const rally = marchRallyPoint(state, origin || marchGoal, marchGoal, flankLane);
   // A new march that rallies where another still gathers swells that wave instead.
   const joining = rally ? (camp.waves || []).find((wave) => !wave.surged && manhattan(wave.x, wave.y, rally.x, rally.y) <= 2) : null;
   if (!joining) camp.waveSeq = (camp.waveSeq || 0) + 1;
@@ -4555,11 +4617,13 @@ function dispatchDeadwalkerMarch(state, config, camp) {
   const enlist = (unit) => {
     unit.march = true;
     unit.wave = waveId;
+    if (raidTarget) unit.marchTargetId = raidTarget.id;
+    if (flankLane) unit.flankLane = flankLane;
   };
   // Conscript the standing dead nearest to Olundar so the eastern horde turns west.
   const standing = state.units
     .filter((unit) => unit.faction === 'dead' && !unit.march && getUnitDef(unit)?.tags.includes('boss') !== true)
-    .sort((a, b) => manhattan(a.x, a.y, capital.x, capital.y) - manhattan(b.x, b.y, capital.x, capital.y));
+    .sort((a, b) => manhattan(a.x, a.y, marchGoal.x, marchGoal.y) - manhattan(b.x, b.y, marchGoal.x, marchGoal.y));
   for (const unit of standing) {
     if (mustered >= size) break;
     enlist(unit);
@@ -4582,7 +4646,8 @@ function dispatchDeadwalkerMarch(state, config, camp) {
     if (rally && !joining) {
       camp.waves = [...(camp.waves || []).filter((wave) => !wave.surged), { id: waveId, x: rally.x, y: rally.y, turn: state.turn, surged: false }].slice(-4);
     }
-    addMessage(state, `The Hollow Crown marshals a march of ${mustered} dead toward Olundar Prime.${rally && isRevealed(state, rally.x, rally.y) ? ` It will gather at ${rally.x},${rally.y} before it strikes.` : ' It will gather before it strikes.'}`, 'danger');
+    const goalName = raidTarget ? raidTarget.name : 'Olundar Prime';
+    addMessage(state, `The Hollow Crown marshals a march of ${mustered} dead toward ${goalName}.${rally && isRevealed(state, rally.x, rally.y) ? ` It will gather at ${rally.x},${rally.y} before it strikes.` : ' It will gather before it strikes.'}`, 'danger');
     recordTurnEvent(state, { kind: 'march', count: mustered });
   }
   return mustered;
@@ -4594,7 +4659,7 @@ function dispatchDeadwalkerMarch(state, config, camp) {
 const WAVE_RALLY_DISTANCE = 9;
 const WAVE_PATIENCE = 12;
 
-function marchRallyPoint(state, origin, capital) {
+function marchRallyPoint(state, origin, capital, flankLane = 0) {
   const walker = { id: 'rally', type: 'boneThrall', faction: 'dead', x: origin.x, y: origin.y };
   const route = findPath(state, walker, capital.x, capital.y, Infinity, { ignoreUnits: true });
   if (!route) return null;
@@ -4604,7 +4669,13 @@ function marchRallyPoint(state, origin, capital) {
     const gap = Math.abs(manhattan(point.x, point.y, capital.x, capital.y) - WAVE_RALLY_DISTANCE);
     if (!best || gap < best.gap) best = { ...point, gap };
   }
-  return best ? { x: best.x, y: best.y } : null;
+  if (!best) return null;
+  if (flankLane) {
+    const shiftedY = Math.max(2, Math.min(MAP_HEIGHT - 3, best.y + flankLane * 5));
+    const flank = { x: best.x, y: shiftedY };
+    if (inBounds(flank.x, flank.y) && canEnter(state, walker, flank.x, flank.y)) return flank;
+  }
+  return { x: best.x, y: best.y };
 }
 
 function updateMarchWaves(state) {
@@ -4764,6 +4835,11 @@ function deadwalkerMarchPlan(state, unit, capital) {
   if (wave) {
     if (manhattan(unit.x, unit.y, wave.x, wave.y) <= 1) return { mode: 'hold', target: { x: unit.x, y: unit.y } };
     return { mode: 'gather', target: { x: wave.x, y: wave.y } };
+  }
+  if (hasTrial(state, 'raiders') && unit.marchTargetId) {
+    const holding = state.buildings.find((b) => b.id === unit.marchTargetId && b.faction === 'olundar');
+    if (holding) return { mode: 'raid', target: holding };
+    unit.marchTargetId = null;
   }
   return { mode: 'flank', target: deadwalkerFlankTarget(state, unit, capital) || capital };
 }

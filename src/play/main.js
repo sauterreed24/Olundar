@@ -52,7 +52,8 @@ import {
   nextUnitRank,
   canStillMove
 } from '../rules.js';
-import { RECORDS_KEY, fallCause, noteCampaignEnd, parseRecords } from '../records.js';
+import { fallCause, noteCampaignEnd, parseRecords, recordsStorageKey } from '../records.js';
+import { TRIALS, TRIAL_SAVE_SLOTS_KEY, activeTrials, isTrialGame, parseTrialIds, trialLabel, trialsFromSearch } from '../trials.js';
 import { createSaveSlot, defaultSaveSlotName, parseSaveSlots, serializeSaveSlots, upsertSaveSlot } from '../saveSlots.js';
 import { initAudioPreference, audioCueForCommand, playAudioCue, toggleAudio, audioIsEnabled, updateAmbientTileSound, updateDynamicMusic } from '../audio.js';
 import { BUILDING_SPRITE_ORDER, approachFor, coverClause, createBoard, dawnStepFor, groundAStepWouldOpen, holdingLine, hostsReaching, hoverSummary, loadUnitSprites, musterGround, musterOnTile, plannedYieldLabel, reachersFor, stoodBeside, traceMovePath, UNIT_SPRITE_ORDER, visibleMarchAnchor, visibleThreats, warClock } from './board.js';
@@ -78,7 +79,8 @@ const turnEl = document.querySelector('#turnLabel');
 const modal = document.querySelector('#modal');
 const board = createBoard(canvas);
 
-let state = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'Olundar-Founding' });
+const initialTrials = typeof window !== 'undefined' ? trialsFromSearch(window.location.search) : [];
+let state = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'Olundar-Founding', trials: initialTrials });
 let hover = null;
 let armedStrike = null;
 let buildType = null;
@@ -196,6 +198,7 @@ function renderChrome() {
 function renderDock() {
   const glanceText = orderGlance();
   const clock = warClock(state);
+  const trialText = trialLabel(state);
   dock.innerHTML = `
     <div class="tabs">
       ${tabButton('field', 'Field')}
@@ -203,6 +206,7 @@ function renderDock() {
       ${tabButton('diplomacy', 'Diplomacy')}
       ${tabButton('log', 'Log')}
     </div>
+    ${trialText ? `<p class="note trial-pill"><b>Trial:</b> ${escapeHtml(trialText)} · separate saves &amp; records</p>` : ''}
     <p id="glance" class="glance">${escapeHtml(glanceText)}</p>
     ${companyRoster()}
     <p class="aim"><b>${escapeHtml(clock.title)}</b> ${escapeHtml(clock.detail)}</p>
@@ -543,12 +547,14 @@ let endingMemo = { id: '', result: null };
 // the plain standing record.
 function noteEnding() {
   if (state.status !== 'won' && state.status !== 'lost') return null;
-  const endingId = `${state.seed}|${state.campaign?.scenarioId}|${state.campaign?.difficultyId}|${state.status}|${state.turn}`;
+  const trialTag = activeTrials(state).join(',');
+  const endingId = `${state.seed}|${state.campaign?.scenarioId}|${state.campaign?.difficultyId}|${trialTag}|${state.status}|${state.turn}`;
   if (endingMemo.id !== endingId) {
     let result = null;
     try {
-      result = noteCampaignEnd(parseRecords(localStorage.getItem(RECORDS_KEY)), state);
-      if (result.fresh) localStorage.setItem(RECORDS_KEY, JSON.stringify(result.records));
+      const key = recordsStorageKey(state);
+      result = noteCampaignEnd(parseRecords(localStorage.getItem(key)), state);
+      if (result.fresh) localStorage.setItem(key, JSON.stringify(result.records));
     } catch {
       result = null;
     }
@@ -562,7 +568,8 @@ function endingCard() {
   const recap = getCampaignRecap(state);
   const ending = noteEnding();
   // Records pool every map of a scenario, so name the scenario, not this map's title.
-  const where = `${SCENARIOS[state.campaign.scenarioId]?.name || state.campaign.scenarioName} on ${state.campaign.difficultyName}`;
+  const trialSuffix = trialLabel(state) ? ` (Trial: ${trialLabel(state)})` : '';
+  const where = `${SCENARIOS[state.campaign.scenarioId]?.name || state.campaign.scenarioName} on ${state.campaign.difficultyName}${trialSuffix}`;
   let record = '';
   if (ending && (won ? ending.after.fastestWin : ending.after.longestStand)) {
     const { before, after, isBest } = ending;
@@ -1667,6 +1674,14 @@ function onKey(event) {
 
 function saveGame() {
   const serialized = serializeState(state);
+  if (isTrialGame(state)) {
+    const slots = parseSaveSlots(localStorage.getItem(TRIAL_SAVE_SLOTS_KEY));
+    const slot = createSaveSlot(state, serialized, { name: `${trialLabel(state)} - ${state.campaign?.difficultyName || 'Standard'}` });
+    localStorage.setItem(TRIAL_SAVE_SLOTS_KEY, serializeSaveSlots(upsertSaveSlot(slots, slot)));
+    playAudioCue('save');
+    notice(`Saved trial: ${slot.name}.`, 'good');
+    return;
+  }
   const slots = parseSaveSlots(localStorage.getItem(SAVE_SLOTS_KEY));
   const slot = createSaveSlot(state, serialized, { name: defaultSaveSlotName(state) });
   localStorage.setItem(SAVE_SLOTS_KEY, serializeSaveSlots(upsertSaveSlot(slots, slot)));
@@ -1677,12 +1692,14 @@ function saveGame() {
 
 function openLoad() {
   const slots = parseSaveSlots(localStorage.getItem(SAVE_SLOTS_KEY));
+  const trialSlots = parseSaveSlots(localStorage.getItem(TRIAL_SAVE_SLOTS_KEY));
   modal.hidden = false;
   modal.innerHTML = `
     <form class="dialog">
       <h2>Load</h2>
       <div class="actions">
         ${slots.map((slot) => `<button type="button" data-slot="${escapeHtml(slot.id)}">${escapeHtml(slot.name)} · turn ${slot.turn}</button>`).join('') || '<p>No saved campaigns.</p>'}
+        ${trialSlots.length ? `<p class="muted">Trial saves (kept apart from normal progress)</p>${trialSlots.map((slot) => `<button type="button" data-trial-slot="${escapeHtml(slot.id)}">${escapeHtml(slot.name)} · turn ${slot.turn}</button>`).join('')}` : ''}
         <button type="button" data-close="1">Close</button>
       </div>
     </form>
@@ -1690,6 +1707,7 @@ function openLoad() {
 }
 
 function openNewGame() {
+  const currentTrials = new Set(activeTrials(state));
   modal.hidden = false;
   modal.innerHTML = `
     <form class="dialog" id="newGame">
@@ -1709,6 +1727,15 @@ function openNewGame() {
       <label>Seed <small class="muted">(optional: replay or share a map)</small>
         <input name="seed" autocomplete="off" spellcheck="false" maxlength="48" placeholder="Leave blank" />
       </label>
+      <fieldset class="trials-box">
+        <legend>Trials <small class="muted">(off by default · separate saves &amp; records)</small></legend>
+        ${Object.values(TRIALS).map((trial) => `
+          <label class="trial-opt">
+            <input type="checkbox" name="trial" value="${escapeHtml(trial.id)}" ${currentTrials.has(trial.id) ? 'checked' : ''} />
+            <span><b>${escapeHtml(trial.name)}</b> <small class="muted">${escapeHtml(trial.short)}</small></span>
+          </label>
+        `).join('')}
+      </fieldset>
       <div class="actions">
         <button type="submit" class="primary">Start</button>
         <button type="button" data-close="1">Close</button>
@@ -1725,11 +1752,13 @@ function openNewGame() {
     event.preventDefault();
     const data = new FormData(event.target);
     const scenario = SCENARIOS[data.get('scenario')] || SCENARIOS.founding;
+    const trials = parseTrialIds(data.getAll('trial'));
     endingMemo = { id: '', result: null };
     state = createGame({
       scenarioId: scenario.id,
       difficultyId: data.get('difficulty') || scenario.difficultyId || 'standard',
-      seed: campaignSeedFor(scenario, data.get('map'), data.get('seed'))
+      seed: campaignSeedFor(scenario, data.get('map'), data.get('seed')),
+      trials
     });
     buildType = null;
     clearArmedStrike();
@@ -1738,7 +1767,8 @@ function openNewGame() {
     getCommandHistory().clear();
     const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
     board.focus(city?.x ?? 7, city?.y ?? 16);
-    notice(`${state.campaign.scenarioName} begun on map ${state.seed}.`, 'good');
+    const trialNote = trialLabel(state) ? ` [Trial: ${trialLabel(state)}]` : '';
+    notice(`${state.campaign.scenarioName} begun on map ${state.seed}.${trialNote}`, 'good');
     renderChrome();
     paint();
   });
@@ -1759,9 +1789,12 @@ function onModalClick(event) {
     modal.hidden = true;
     return;
   }
+  const trialSlotId = event.target.dataset?.trialSlot;
   const slotId = event.target.dataset?.slot;
-  if (!slotId) return;
-  const slot = parseSaveSlots(localStorage.getItem(SAVE_SLOTS_KEY)).find((item) => item.id === slotId);
+  if (!slotId && !trialSlotId) return;
+  const storeKey = trialSlotId ? TRIAL_SAVE_SLOTS_KEY : SAVE_SLOTS_KEY;
+  const targetId = trialSlotId || slotId;
+  const slot = parseSaveSlots(localStorage.getItem(storeKey)).find((item) => item.id === targetId);
   if (!slot) return;
   state = deserializeState(slot.data);
   endingMemo = { id: '', result: null };
