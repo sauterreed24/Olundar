@@ -375,7 +375,7 @@ function createMusicBed(context, lowFreq, highFreq, gainLevel, muted = true) {
   const gain = context.createGain();
   const startingGain = muted ? MUSIC_LAYER_FLOOR : gainLevel;
   gain.gain.value = startingGain;
-  gain.connect(buses.ambient);
+  gain.connect(buses.music);
 
   const low = context.createOscillator();
   const high = context.createOscillator();

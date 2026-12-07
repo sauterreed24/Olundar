@@ -1,4 +1,4 @@
-import { BUILDING_TYPES, DIFFICULTY_PRESETS, MAP_HEIGHT, MAP_WIDTH, RESOURCE_NAMES, SCENARIOS, SUN_EDICTS, UNIT_TYPES } from '../content.js';
+import { BUILDING_TYPES, DIFFICULTY_PRESETS, FACTIONS, MAP_HEIGHT, MAP_WIDTH, RESOURCE_NAMES, SCENARIOS, SUN_EDICTS, UNIT_TYPES } from '../content.js';
 import {
   attackCommand,
   buildCommand,
@@ -17,6 +17,7 @@ import {
 } from '../engine/commands.js';
 import { registerPwa } from '../pwa.js';
 import {
+  attackOptionsFor,
   createGame,
   deserializeState,
   endTurn,
@@ -30,12 +31,14 @@ import {
   missingCost,
   isEnemy,
   getAftermathMissions,
+  getChallengeLeaderboardExport,
   getCrisisCouncil,
   getDeadwalkerCampaign,
   getDiplomacyLedger,
   getEndTurnWarnings,
   getRallyForecast,
   getReadyOlundarUnits,
+  getSiegeOperations,
   olundarCompany,
   companySeat,
   comingCompanySeats,
@@ -52,6 +55,8 @@ import {
   canBuildOn,
   serializeState,
   tileAt,
+  trainingQueueLimit,
+  trainingTurnsFor,
   unitAt,
   upgradeCostFor,
   unitRank,
@@ -62,12 +67,13 @@ import { fallCause, formatRecordSummary, noteCampaignEnd, parseRecords, recordsF
 import { TRIALS, TRIAL_AUTOSAVE_KEY, TRIAL_SAVE_SLOTS_KEY, activeTrials, isTrialGame, parseTrialIds, trialLabel, trialsFromSearch } from '../trials.js';
 import { createSaveSlot, defaultSaveSlotName, parseSaveSlots, removeSaveSlot, serializeSaveSlots, upsertSaveSlot } from '../saveSlots.js';
 import { importSaveSnapshot } from '../saveTransfer.js';
-import { initAudioPreference, audioCueForCommand, playAudioCue, toggleAudio, audioIsEnabled, updateAmbientTileSound, updateDynamicMusic } from '../audio.js';
+import { initAudioPreference, audioCueForCommand, playAudioCue, toggleAudio, audioIsEnabled, getBusVolumes, setAudioEnabled, setAudioVolume, setBusVolume, updateAmbientTileSound, updateDynamicMusic } from '../audio.js';
 import { BUILDING_SPRITE_ORDER, approachFor, coverClause, createBoard, dawnStepFor, groundAStepWouldOpen, holdingLine, hostsReaching, hoverSummary, loadUnitSprites, musterGround, musterOnTile, plannedYieldLabel, reachersFor, stoodBeside, traceMovePath, UNIT_SPRITE_ORDER, visibleMarchAnchor, visibleThreats, warClock } from './board.js';
 
 const SAVE_KEY = 'olundar.deadwalker.prototype.save';
 const SAVE_SLOTS_KEY = 'olundar.deadwalker.prototype.saveSlots';
 const AUTOSAVE_KEY = 'olundar.deadwalker.autosave';
+const AUDIO_MIXER_KEY = 'olundar.audio.mixer';
 const BUILD_ORDER = ['farm', 'lumberCamp', 'mine', 'road', 'watchtower', 'wall', 'rallyBanner', 'barracks', 'archeryYard', 'stable', 'workshop', 'shrine', 'outpost'];
 const RESOURCE_ICONS = {
   food: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14V6M8 8c2.2-1.6 3.2-3.6 2.4-6-2.2.8-3.4 2.8-2.4 6M8 9C6 7.2 4.2 6.2 3 3c.2 3 2.2 4.8 5 6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
@@ -108,6 +114,7 @@ let ledgerPulse = new Set();
 let freshCompany = new Set();
 
 initAudioPreference();
+initAudioMixer();
 registerPwa();
 boot();
 loadUnitSprites().then((ready) => {
@@ -189,6 +196,7 @@ function boot() {
     }
   });
   document.querySelector('#dangerToggle')?.addEventListener('click', toggleDangerZone);
+  document.querySelector('#guideTop')?.addEventListener('click', openGuide);
   canvas.addEventListener('wheel', (event) => {
     if (!modal.hidden || !event.deltaY) return;
     event.preventDefault();
@@ -526,7 +534,32 @@ function holdingsFor(id) {
 }
 
 function openHolding(id) {
-  if (!id || id === 'people') return;
+  if (!id) return;
+  if (id === 'people') {
+    const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city' && building.turnsLeft <= 0);
+    if (!city) return;
+    state.selectedBuildingId = city.id;
+    state.selectedUnitId = null;
+    tab = 'field';
+    clearArmedStrike();
+    buildType = null;
+    endArmed = false;
+    board.ensureVisible(city.x, city.y);
+    board.play({ kind: 'mark', x: city.x, y: city.y, duration: 750 });
+    playAudioCue('select');
+    const player = state.factions.olundar;
+    const tight = player.population >= player.housing - 6;
+    const canUpgrade = (city.upgraded || 0) < 2;
+    const msg = tight
+      ? (canUpgrade
+        ? `${city.name} — housing tight (${player.population}/${player.housing}); upgrade Olundar Prime for +10.`
+        : `${city.name} at max tier (${player.population}/${player.housing} people).`)
+      : `${city.name} (${player.population}/${player.housing} people).`;
+    notice(msg, 'info');
+    renderChrome();
+    paint();
+    return;
+  }
   const holdings = holdingsFor(id);
   if (!holdings.length) {
     notice(`No holding yields ${RESOURCE_NAMES[id] || id}.`, 'info');
@@ -697,18 +730,26 @@ function endingCard() {
   const done = recap.milestones.filter((item) => item.done).length;
   const cause = won ? victoryCause(state) : fallCause(state);
   const next = won ? [] : recap.nextSteps.slice(0, 2);
+  const challengeScoreVal = state.campaign?.challenge
+    ? getChallengeLeaderboardExport(state)?.leaderboard?.entries?.[0]?.score
+    : null;
+  const challengeScoreLine = challengeScoreVal != null
+    ? `<p class="note"><b>Weekly Challenge score:</b> ${escapeHtml(String(challengeScoreVal))}${isTrialGame(state) ? ' <small class="muted">(Trial · unranked)</small>' : ''}</p>`
+    : '';
   return `
     <section class="card ending ${won ? 'good' : 'danger'}">
       <h2>${won ? 'Olundar stands' : 'Olundar has fallen'} · turn ${escapeHtml(state.turn)}</h2>
       <p>${escapeHtml(recap.summary)}</p>
       ${cause ? `<p>${escapeHtml(cause)}</p>` : ''}
       ${record ? `<p class="record"><strong>${escapeHtml(record)}</strong></p>` : ''}
+      ${challengeScoreLine}
       <p class="muted">${done}/${recap.milestones.length} campaign goals met · ${recap.stats.map((item) => `${escapeHtml(item.label)} ${escapeHtml(item.value)}`).slice(1).join(' · ')}</p>
       ${next.length ? `<p class="note">Next time: ${next.map(escapeHtml).join(' ')}</p>` : ''}
       <div class="demand-actions">
         <button type="button" class="primary" data-cmd="play-again">Play again</button>
         <button type="button" data-cmd="open-new">New campaign</button>
         <button type="button" data-cmd="open-load">Load</button>
+        ${state.campaign?.challenge ? '<button type="button" data-cmd="export-score">Export score (.json)</button>' : ''}
       </div>
     </section>`;
 }
@@ -800,6 +841,7 @@ function unitCard(unit) {
       ${mine && !unit.hasActed && unit.moved ? '<p class="note">Marched this turn. A red bracket can still be struck, or fortify to end its order.</p>' : ''}
       ${mine && !unit.hasActed && !unit.moved ? `<p class="note">The pennant means this order is still open. Crimson steps are exposed. A red bracket can be struck${def.tags.includes('mounted') ? '. Riding 2 or more tiles before striking charges for +2' : ''}.</p>` : ''}
       ${buildType ? `<p class="note">The chip is the yield once the holding stands. Gold brackets mark richer ground. A red wash will not take it.</p>` : ''}
+      ${mine && !unit.hasActed && state.status === 'playing' ? strikeTargetsBlock(unit) : ''}
       <div class="actions">
         ${mine && canStillMove(unit) ? stepUpButton(unit) : ''}
         ${mine && canStillMove(unit) ? dawnButton(unit) : ''}
@@ -808,6 +850,70 @@ function unitCard(unit) {
         ${buildType ? `<button type="button" data-cmd="cancel-build">Cancel build</button>` : ''}
       </div>
     </section>
+  `;
+}
+
+function strikeTargetsBlock(unit) {
+  const options = attackOptionsFor(state, unit);
+  if (!options.length) return '';
+  const nameCounts = new Map();
+  for (const opt of options) {
+    nameCounts.set(opt.ref.name, (nameCounts.get(opt.ref.name) || 0) + 1);
+  }
+  const rows = options.map((opt) => {
+    const forecast = opt.kind === 'unit'
+      ? forecastUnitAttack(state, unit.id, opt.ref.id)
+      : forecastBuildingAttack(state, unit.id, opt.ref.id);
+    if (!forecast?.ok) return null;
+    const tag = forecast.portalReforms
+      ? 'reforms'
+      : forecast.lethal
+        ? (opt.kind === 'unit' ? 'kills' : 'falls')
+        : `−${forecast.damage}`;
+    const hpAfter = Math.max(0, (opt.ref.hp || 0) - (forecast.damage || 0));
+    const counterDmg = opt.kind === 'unit' ? (forecast.counter || 0) : 0;
+    const attackerLethal = counterDmg > 0 && counterDmg >= (forecast.attackerHp ?? unit.hp);
+    const counter = forecast.portalReforms
+      ? 'Vorgath lives — portal reforms on hit'
+      : counterDmg > 0
+        ? (attackerLethal ? `FATAL counter −${counterDmg}` : `takes ${counterDmg} back`)
+        : 'no counterblow';
+    const hint = forecast.portalReforms
+      ? counter
+      : `HP ${opt.ref.hp}→${hpAfter} · ${counter}`;
+    const label = (nameCounts.get(opt.ref.name) || 0) > 1
+      ? `${opt.ref.name} (${opt.ref.x},${opt.ref.y})`
+      : opt.ref.name;
+    const danger = Boolean(attackerLethal || forecast.portalReforms);
+    const armed = Boolean(armedStrike && armedStrike.unitId === unit.id && armedStrike.targetType === opt.kind && armedStrike.targetId === opt.ref.id);
+    return {
+      kind: opt.kind,
+      id: opt.ref.id,
+      label,
+      tag,
+      hint,
+      lethal: Boolean(forecast.lethal && !forecast.portalReforms),
+      danger,
+      armed,
+      damage: forecast.damage || 0
+    };
+  }).filter(Boolean).sort((a, b) => Number(b.lethal && !b.danger) - Number(a.lethal && !a.danger) || Number(a.danger) - Number(b.danger) || (a.kind === 'unit' ? -1 : 1) - (b.kind === 'unit' ? -1 : 1) || b.damage - a.damage);
+  if (!rows.length) return '';
+  return `
+    <div class="strike-strip">
+      <p class="strike-title">In strike range</p>
+      <div class="choice-list">
+        ${rows.map((row) => {
+          const btnCls = row.danger ? (row.armed ? 'armed' : '') : (row.lethal ? 'primary' : 'armed');
+          const prefix = row.danger && row.armed ? 'Confirm strike' : 'Strike';
+          return `
+          <div class="choice-row">
+            <button type="button"${btnCls ? ` class="${btnCls}"` : ''} data-cmd="quick-strike" data-target-kind="${row.kind}" data-target-id="${escapeHtml(row.id)}" data-danger="${row.danger ? '1' : ''}">${prefix} ${escapeHtml(row.label)} · ${escapeHtml(row.tag)}</button>
+            <small class="choice-hint${row.danger ? ' bad' : ''}">${escapeHtml(row.hint)}</small>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>
   `;
 }
 
@@ -873,39 +979,98 @@ function stepUp() {
   run(moveCommand(unit.id, approach.x, approach.y), { stay: true });
 }
 
+function formatYieldLine(income) {
+  const parts = [];
+  for (const key of ['food', 'wood', 'stone', 'iron', 'gold', 'influence', 'morale']) {
+    const amount = income?.[key] || 0;
+    if (amount > 0) parts.push(`+${amount} ${key}`);
+  }
+  return parts.join(', ');
+}
+
+function upgradePreviewText(building) {
+  const def = BUILDING_TYPES[building.type];
+  const currentLevel = building.upgraded || 0;
+  const nextLevel = currentLevel + 1;
+  const gains = [`+${Math.ceil(def.hp * 0.25)} HP`];
+  const nowIncome = incomeForBuilding(state, building);
+  const nextIncome = incomeForBuilding(state, { ...building, upgraded: nextLevel });
+  const yieldDiff = {};
+  for (const key of ['food', 'wood', 'stone', 'iron', 'gold', 'influence', 'morale']) {
+    const diff = (nextIncome[key] || 0) - (nowIncome[key] || 0);
+    if (diff > 0) yieldDiff[key] = diff;
+  }
+  const yieldText = formatYieldLine(yieldDiff);
+  if (yieldText) gains.push(`${yieldText}/turn`);
+  if (building.type === 'city') gains.push('+10 housing, +1 morale');
+  if (def.trains?.length) {
+    gains.push('+1 queue');
+    if (nextLevel === 2) gains.push('−1 train turn');
+  }
+  if (def.rally || building.type === 'city' || building.type === 'outpost') gains.push('+1 rally reach');
+  gains.push('+1 sight');
+  return gains.join(' · ');
+}
+
 function buildingCard(building) {
   const def = BUILDING_TYPES[building.type];
   const mine = building.faction === 'olundar';
-  const trains = mine && building.turnsLeft <= 0 ? def.trains.map((type) => {
+  const factionName = FACTIONS[building.faction]?.name || building.faction;
+  const tier = (building.upgraded || 0) + 1;
+  const ready = mine && building.turnsLeft <= 0;
+  const yieldText = ready ? formatYieldLine(incomeForBuilding(state, building)) : '';
+  const queueCap = def.trains?.length ? trainingQueueLimit(building) : 0;
+  const queueFull = Boolean(queueCap && (building.queue?.length || 0) >= queueCap);
+  const trains = ready && def.trains?.length ? def.trains.map((type) => {
     const unit = UNIT_TYPES[type];
+    const turns = trainingTurnsFor(building, type);
     const bite = upkeepPhrase(unit);
-    const name = bite ? `Train ${unit.name}, ${bite}` : `Train ${unit.name}`;
-    return orderButton({ cmd: 'train', attrs: `data-unit="${type}"`, name, cost: unit.cost });
+    const name = bite ? `Train ${unit.name} (${turns}t, ${bite})` : `Train ${unit.name} (${turns}t)`;
+    return orderButton({ cmd: 'train', attrs: `data-unit="${type}"`, name, cost: unit.cost, enabled: !queueFull });
   }).join('') : '';
+  const maxTier = (building.upgraded || 0) >= 2;
+  const upgradeBlock = ready
+    ? (maxTier
+      ? '<p class="note"><b>Max tier (Tier 3)</b> — fully upgraded.</p>'
+      : `<div class="choice-row">${orderButton({ cmd: 'upgrade', name: `Upgrade to Tier ${tier + 1}`, cost: upgradeCostFor(building) })}<small class="choice-hint">${escapeHtml(upgradePreviewText(building))}</small></div>`)
+    : '';
+  let intel = '';
+  if (!mine) {
+    if (building.type === 'portal') {
+      intel = state.flags.bossSlain
+        ? '<p class="note"><b>Vorgath is dead.</b> Destroy the Bone Portal to win the campaign.</p>'
+        : '<p class="note danger"><b>Protected while Vorgath lives.</b> Kill Vorgath the Hollow Crown first, or the portal reforms.</p>';
+    } else if (['bonePit', 'graveForge', 'necropolis'].includes(building.type)) {
+      intel = '<p class="note">Deadwalker stronghold — destroying it clears nearby blight and slows undead spawning.</p>';
+    }
+  }
   return `
     <section class="card">
       <div class="unit-head">
         ${buildingPortrait(building)}
         <div>
           <h2>${escapeHtml(building.name)}</h2>
-          <p class="role">${escapeHtml(def.name)} · tier ${(building.upgraded || 0) + 1}</p>
+          <p class="role">${mine ? `${escapeHtml(def.name)} · tier ${tier}` : `${escapeHtml(factionName)} · ${escapeHtml(def.name)}`}</p>
         </div>
       </div>
-      <p class="muted">${building.hp}/${building.maxHp} HP</p>
+      <p class="muted">${building.hp}/${building.maxHp} HP${queueCap && ready ? ` · Queue ${building.queue?.length || 0}/${queueCap}` : ''}</p>
       <p>${escapeHtml(def.text)}</p>
-      ${workMeter(building, def)}
-      ${building.turnsLeft > 0 ? `<p class="note">Finishes in ${building.turnsLeft} turn${building.turnsLeft === 1 ? '' : 's'}.</p>` : ''}
-      ${(building.queue || []).map((entry) => {
+      ${yieldText ? `<p class="note"><b>Yields:</b> ${escapeHtml(yieldText)} / turn.</p>` : ''}
+      ${intel}
+      ${mine ? workMeter(building, def) : ''}
+      ${mine && building.turnsLeft > 0 ? `<p class="note">Finishes in ${building.turnsLeft} turn${building.turnsLeft === 1 ? '' : 's'}.</p>` : ''}
+      ${queueFull && ready ? `<p class="note">Training queue full (${building.queue.length}/${queueCap}).</p>` : ''}
+      ${mine ? (building.queue || []).map((entry) => {
         const trainee = UNIT_TYPES[entry.unitType];
         const name = trainee?.name || 'A company';
         const bite = upkeepPhrase(trainee);
         const wait = `${name} musters in ${entry.turnsLeft} turn${entry.turnsLeft === 1 ? '' : 's'}.`;
         const line = bite ? `${wait} ${bite[0].toUpperCase()}${bite.slice(1)}.` : wait;
         return `<p class="note">${escapeHtml(line)}</p>`;
-      }).join('')}
+      }).join('') : ''}
       <div class="actions">
         ${trains}
-        ${mine && building.turnsLeft <= 0 ? orderButton({ cmd: 'upgrade', name: 'Upgrade', cost: upgradeCostFor(building) }) : ''}
+        ${upgradeBlock}
       </div>
     </section>
   `;
@@ -983,7 +1148,66 @@ function councilTab() {
       </div>
     </section>` : ''}
     ${missions.visible ? missionCard(missions) : ''}
+    ${siegeOperationsCard()}
     ${campaignGoalsCard()}
+  `;
+}
+
+function locateButton(target) {
+  if (!target || !Number.isFinite(target.x) || !Number.isFinite(target.y)) return '';
+  return `<button type="button" class="locate-btn" data-cmd="locate" data-x="${Math.floor(target.x)}" data-y="${Math.floor(target.y)}" data-label="${escapeHtml(target.label || 'target')}">Locate</button>`;
+}
+
+function siegeTargetFor(opId) {
+  const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
+  const cx = city?.x ?? 7;
+  const cy = city?.y ?? 16;
+  if (opId === 'siege') {
+    const piece = state.units.find((unit) => unit.faction === 'olundar' && unit.type === 'onager')
+      || state.buildings.find((building) => building.faction === 'olundar' && building.type === 'workshop');
+    return piece ? { x: piece.x, y: piece.y, label: piece.name } : null;
+  }
+  if (opId === 'cleanse') {
+    const strongholds = state.buildings
+      .filter((building) => building.faction === 'dead' && ['bonePit', 'graveForge', 'necropolis'].includes(building.type) && isRevealed(state, building.x, building.y))
+      .sort((a, b) => (Math.abs(a.x - cx) + Math.abs(a.y - cy)) - (Math.abs(b.x - cx) + Math.abs(b.y - cy)));
+    return strongholds[0] ? { x: strongholds[0].x, y: strongholds[0].y, label: strongholds[0].name } : null;
+  }
+  if (opId === 'vorgath') {
+    const boss = state.units.find((unit) => unit.type === 'lichBoss' && isVisible(state, unit.x, unit.y));
+    return boss ? { x: boss.x, y: boss.y, label: boss.name } : null;
+  }
+  if (opId === 'portal') {
+    const portal = state.buildings.find((building) => building.type === 'portal' && isRevealed(state, building.x, building.y));
+    return portal ? { x: portal.x, y: portal.y, label: portal.name } : null;
+  }
+  return null;
+}
+
+function siegeOperationsCard() {
+  const siege = getSiegeOperations(state);
+  if (!siege.visible) return '';
+  const rows = siege.operations.map((op) => {
+    const target = !op.done ? siegeTargetFor(op.id) : null;
+    return `
+      <li class="${op.done ? 'done' : ''}">
+        <span class="goal-mark" aria-hidden="true">${op.done ? '✓' : '○'}</span>
+        <div>
+          <div class="card-head">
+            <span class="goal-title">${escapeHtml(op.label)}</span>
+            ${locateButton(target)}
+          </div>
+          <small class="goal-detail">${escapeHtml(op.detail)}</small>
+        </div>
+      </li>
+    `;
+  }).join('');
+  return `
+    <section class="card" id="siegeOps">
+      <h2>${escapeHtml(siege.title)} <small class="muted">(${siege.completed}/${siege.total})</small></h2>
+      <p class="muted">${escapeHtml(siege.summary)}</p>
+      <ul class="goal-list">${rows}</ul>
+    </section>
   `;
 }
 
@@ -1052,7 +1276,12 @@ function missionCard(missions) {
     <section class="card">
       <h2>${escapeHtml(missions.title)}</h2>
       <p>${escapeHtml(missions.summary)}</p>
-      ${missions.active.slice(0, 4).map((mission) => `<p><b>${escapeHtml(mission.name)}</b> ${escapeHtml(mission.target)}. ${escapeHtml(mission.route?.text || '')}</p>`).join('')}
+      ${missions.active.slice(0, 4).map((mission) => `
+        <div class="mission-row">
+          <p><b>${escapeHtml(mission.name)}</b> ${escapeHtml(mission.target)}. ${escapeHtml(mission.route?.text || '')}</p>
+          ${locateButton(Number.isFinite(mission.x) && Number.isFinite(mission.y) ? { x: mission.x, y: mission.y, label: mission.name } : null)}
+        </div>
+      `).join('')}
     </section>
   `;
 }
@@ -1065,6 +1294,9 @@ function diplomacyTab() {
       <p>${escapeHtml(ledger.summary)}</p>
     </section>
     ${ledger.entries.map((entry) => {
+      const cap = entry.discovered
+        ? state.buildings.find((building) => building.faction === entry.id && building.type === 'city' && isRevealed(state, building.x, building.y))
+        : null;
       const mem = entry.memory;
       const memLine = entry.discovered && mem && (mem.promises || mem.grievances)
         ? `<p class="note${mem.tone === 'danger' ? ' danger' : ''}">Oaths ${mem.promises} · Grievances ${mem.grievances} — ${escapeHtml(mem.summary)}</p>`
@@ -1100,7 +1332,10 @@ function diplomacyTab() {
         }).join('')}` : '';
       return `
       <section class="card">
-        <h2>${escapeHtml(entry.name)}</h2>
+        <div class="card-head">
+          <h2>${escapeHtml(entry.name)}</h2>
+          ${locateButton(cap ? { x: cap.x, y: cap.y, label: cap.name } : null)}
+        </div>
         <p class="muted">${escapeHtml(entry.posture.label)} · relation ${entry.relation}</p>
         <p>${escapeHtml(entry.discovered ? entry.advice : 'Not contacted yet.')}</p>
         ${memLine}
@@ -1206,6 +1441,67 @@ function onDockClick(event) {
   }
   if (cmd === 'open-load') {
     openLoad();
+    return;
+  }
+  if (cmd === 'locate') {
+    const rawX = button.dataset.x;
+    const rawY = button.dataset.y;
+    const x = rawX !== '' && rawX != null ? Number(rawX) : NaN;
+    const y = rawY !== '' && rawY != null ? Number(rawY) : NaN;
+    const label = button.dataset.label || 'target';
+    if (Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x < MAP_WIDTH && y >= 0 && y < MAP_HEIGHT) {
+      tab = 'field';
+      clearArmedStrike();
+      buildType = null;
+      endArmed = false;
+      board.focus(x, y);
+      board.play({ kind: 'mark', x, y, duration: 850 });
+      playAudioCue('select');
+      notice(`Located ${label} (${x},${y}).`, 'info');
+      renderChrome();
+      paint();
+    }
+    return;
+  }
+  if (cmd === 'export-score') {
+    if (!state.campaign?.challenge) return;
+    const basePayload = getChallengeLeaderboardExport(state);
+    const trialRun = isTrialGame(state);
+    const payload = trialRun
+      ? { ...basePayload, eligible: false, trials: activeTrials(state) }
+      : basePayload;
+    const score = payload?.leaderboard?.entries?.[0]?.score ?? 0;
+    const filename = `olundar-weekly-score-t${state.turn || 1}.json`;
+    const ok = downloadJsonFile(filename, JSON.stringify(payload, null, 2));
+    playAudioCue(ok ? 'save' : 'error');
+    notice(ok ? `Exported ${filename} (score ${score}${trialRun ? ', trial unranked' : ''}).` : 'Could not export score.', ok ? 'good' : 'bad');
+    return;
+  }
+  if (cmd === 'quick-strike') {
+    const unit = state.units.find((item) => item.id === state.selectedUnitId && item.faction === 'olundar' && !item.hasActed);
+    const kind = button.dataset.targetKind === 'building' ? 'building' : 'unit';
+    const targetId = button.dataset.targetId;
+    buildType = null;
+    if (!unit || !targetId) return;
+    if (button.dataset.danger === '1') {
+      const same = armedStrike && armedStrike.unitId === unit.id && armedStrike.targetType === kind && armedStrike.targetId === targetId;
+      if (!same) {
+        const target = kind === 'unit'
+          ? state.units.find((item) => item.id === targetId)
+          : state.buildings.find((item) => item.id === targetId);
+        if (target) {
+          armedStrike = { unitId: unit.id, targetType: kind, targetId, x: target.x, y: target.y };
+          hover = { x: target.x, y: target.y };
+          board.ensureVisible(target.x, target.y);
+          playAudioCue('warning');
+          notice('Dangerous strike — tap Confirm strike to proceed.', 'bad');
+          renderDock();
+          paint();
+        }
+        return;
+      }
+    }
+    run(attackCommand(unit.id, targetId, kind));
     return;
   }
   if (cmd === 'fortify') fortifySelected();
@@ -1434,6 +1730,25 @@ function actOnTile(tile, pointerType = 'mouse') {
   }
   if (selected && canStillMove(selected) && board.movementField().has(`${tile.x},${tile.y}`)) {
     run(moveCommand(selected.id, tile.x, tile.y));
+    return;
+  }
+  const revealedBuilding = isRevealed(state, tile.x, tile.y)
+    ? state.buildings.find((building) => building.x === tile.x && building.y === tile.y && building.type !== 'road')
+    : null;
+  if (!visibleUnit && revealedBuilding) {
+    state.selectedBuildingId = revealedBuilding.id;
+    state.selectedUnitId = null;
+    hover = { x: tile.x, y: tile.y };
+    touchInspect = pointerType === 'touch';
+    tab = 'field';
+    buildType = null;
+    playAudioCue('select');
+    board.ensureVisible(revealedBuilding.x, revealedBuilding.y);
+    renderChrome();
+    paint();
+    if (selected && !selected.hasActed && isEnemy(state, 'olundar', revealedBuilding.faction)) {
+      notice('Out of reach — inspecting target.', 'info');
+    }
     return;
   }
   if (visibleUnit || visibleBuilding) {
@@ -2073,6 +2388,11 @@ function onKey(event) {
     event.preventDefault();
     return;
   }
+  if (event.key === '?') {
+    openGuide();
+    event.preventDefault();
+    return;
+  }
   if (event.key === 'e' || event.key === 'E') requestEndTurn();
   else if (event.key === 'n' || event.key === 'N') selectNext();
   else if (event.key === 'Escape') {
@@ -2116,6 +2436,112 @@ function removeStorage(key) {
   } catch {
     return false;
   }
+}
+
+function initAudioMixer() {
+  try {
+    const raw = readStorage(AUDIO_MIXER_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return;
+    for (const id of ['master', 'music', 'ambient', 'sfx', 'ui']) {
+      if (typeof parsed[id] === 'number' && Number.isFinite(parsed[id])) setBusVolume(id, parsed[id]);
+    }
+  } catch {
+    // Ignore malformed saved mixer levels.
+  }
+}
+
+function saveAudioMixer() {
+  writeStorage(AUDIO_MIXER_KEY, JSON.stringify(getBusVolumes()));
+}
+
+function openGuide() {
+  dismissNotice();
+  activePointers.clear();
+  pinch = null;
+  pointer = null;
+  const vols = getBusVolumes();
+  const enabled = audioIsEnabled();
+  const rows = [
+    { id: 'master', label: 'Master', value: vols.master },
+    { id: 'music', label: 'Music', value: vols.music },
+    { id: 'ambient', label: 'Ambience', value: vols.ambient },
+    { id: 'sfx', label: 'Effects & UI', value: vols.sfx }
+  ];
+  modal.hidden = false;
+  modal.innerHTML = `
+    <form class="dialog" id="guideDialog">
+      <h2>War table guide</h2>
+      <section class="guide-sec">
+        <h3>Audio &amp; soundscape</h3>
+        <label class="trial-opt">
+          <input type="checkbox" id="guideAudioOn" ${enabled ? 'checked' : ''} />
+          <span><b>Sound enabled</b> <small class="muted">Command cues, terrain ambience &amp; war music</small></span>
+        </label>
+        <div class="mixer-grid">
+          ${rows.map((row) => `
+            <label class="mixer-row">
+              <span>${row.label}</span>
+              <input type="range" min="0" max="100" step="1" value="${row.value}" data-bus="${row.id}" aria-label="${row.label} volume" />
+              <output data-bus-out="${row.id}">${row.value}%</output>
+            </label>
+          `).join('')}
+        </div>
+      </section>
+      <section class="guide-sec">
+        <h3>Minimap legend</h3>
+        <div class="legend-grid">
+          <span class="legend-item"><span class="legend-swatch" style="background:#f0c866"></span>Olundar (ready)</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#8a7040"></span>Olundar (spent)</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#79b8e6"></span>Pact ally</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#d8c29a"></span>Neutral living</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#ff6b57"></span>Hostile living</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#9cf38a"></span>Deadwalkers</span>
+          <span class="legend-item"><span class="legend-swatch boss" style="background:#9cf38a"></span>Vorgath (boss)</span>
+          <span class="legend-item"><span class="legend-swatch ring"></span>March rally</span>
+          <span class="legend-item"><span class="legend-swatch ring" style="border-color:#b9f27c"></span>Barrow raid</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:rgba(216,48,38,0.55)"></span>Danger zone (!)</span>
+        </div>
+      </section>
+      <section class="guide-sec">
+        <h3>Controls &amp; shortcuts</h3>
+        <p class="guide-keys"><b>Touch:</b> 1st tap on foe previews strike, 2nd tap strikes · tap distant foe to inspect · two-finger pinch zooms · tap <kbd>!</kbd> for enemy reach.</p>
+        <p class="guide-keys"><b>Keys:</b> <kbd>N</kbd> next unit · <kbd>1–9</kbd> seats · <kbd>F</kbd> fortify · <kbd>T</kbd> danger zone · <kbd>E</kbd>×2 end turn · <kbd>Ctrl/Cmd+Z</kbd> undo · <kbd>Ctrl/Cmd+S</kbd> save · <kbd>?</kbd> guide.</p>
+      </section>
+      <div class="actions">
+        <button type="button" class="primary" data-close="1">Close</button>
+      </div>
+    </form>
+  `;
+  const toggleEl = modal.querySelector('#guideAudioOn');
+  toggleEl?.addEventListener('change', () => {
+    setAudioEnabled(toggleEl.checked);
+    syncSoundscape();
+    renderChrome();
+    if (audioIsEnabled()) playAudioCue('select');
+  });
+  modal.querySelectorAll('input[data-bus]').forEach((slider) => {
+    const bus = slider.dataset.bus;
+    const out = modal.querySelector(`output[data-bus-out="${bus}"]`);
+    const apply = () => {
+      const val = Number(slider.value);
+      if (bus === 'master') setAudioVolume(val);
+      else if (bus === 'sfx') {
+        setBusVolume('sfx', val);
+        setBusVolume('ui', val);
+      } else {
+        setBusVolume(bus, val);
+      }
+      if (out) out.textContent = `${val}%`;
+      saveAudioMixer();
+    };
+    slider.addEventListener('input', apply);
+    slider.addEventListener('change', () => {
+      apply();
+      if (audioIsEnabled()) playAudioCue('select');
+    });
+  });
 }
 
 function trialSaveSlotName(current) {
@@ -2185,13 +2611,9 @@ function clearAutosave(isTrial = false) {
   removeStorage(isTrial ? TRIAL_AUTOSAVE_KEY : AUTOSAVE_KEY);
 }
 
-function exportSlotFile(slot) {
+function downloadJsonFile(filename, text) {
   try {
-    const rawSlug = String(slot.name || 'save').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'save';
-    const slug = rawSlug.slice(0, 26).replace(/-+$/, '') || 'save';
-    const turn = Math.max(1, Math.floor(Number(slot.turn) || 1));
-    const filename = `olundar-${slug}-t${turn}.json`;
-    const blob = new Blob([slot.data], { type: 'application/json' });
+    const blob = new Blob([text], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -2200,10 +2622,18 @@ function exportSlotFile(slot) {
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return filename;
+    return true;
   } catch {
-    return '';
+    return false;
   }
+}
+
+function exportSlotFile(slot) {
+  const rawSlug = String(slot.name || 'save').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'save';
+  const slug = rawSlug.slice(0, 26).replace(/-+$/, '') || 'save';
+  const turn = Math.max(1, Math.floor(Number(slot.turn) || 1));
+  const filename = `olundar-${slug}-t${turn}.json`;
+  return downloadJsonFile(filename, slot.data) ? filename : '';
 }
 
 function loadSavedSnapshot(rawData, label) {
@@ -2404,6 +2834,10 @@ function openNewGame() {
     form.elements.difficulty.disabled = locked;
     form.elements.map.disabled = locked;
     form.elements.seed.disabled = locked;
+    form.querySelectorAll('input[name="trial"]').forEach((box) => {
+      box.disabled = locked;
+      if (locked) box.checked = false;
+    });
     if (locked) {
       form.elements.difficulty.value = picked.difficultyId || 'legion';
       form.elements.map.value = 'scenario';
@@ -2418,9 +2852,9 @@ function openNewGame() {
     if (scenarioBrief) scenarioBrief.textContent = picked.text || '';
     if (difficultyBrief) {
       const diffText = DIFFICULTY_PRESETS[difficultyId]?.text || '';
-      difficultyBrief.textContent = picked.challenge ? `${diffText} (Locked for the weekly challenge.)` : diffText;
+      difficultyBrief.textContent = picked.challenge ? `${diffText} (Locked for the weekly challenge — standard rules.)` : diffText;
     }
-    if (recordEl) recordEl.textContent = standingRecordText(scenarioId, difficultyId, data.getAll('trial'));
+    if (recordEl) recordEl.textContent = standingRecordText(scenarioId, difficultyId, picked.challenge ? [] : data.getAll('trial'));
   };
   form.elements.scenario.addEventListener('change', () => {
     const picked = SCENARIOS[form.elements.scenario.value];
