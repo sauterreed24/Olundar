@@ -43,6 +43,7 @@ import {
   COFFER_ORDERS,
   canIssueSunEdict,
   getCofferOrderStatus,
+  getObjectiveProgress,
   getSunEdictStatus,
   getWarCouncil,
   getCampaignRecap,
@@ -684,7 +685,11 @@ function endingCard() {
       ${record ? `<p class="record"><strong>${escapeHtml(record)}</strong></p>` : ''}
       <p class="muted">${done}/${recap.milestones.length} campaign goals met · ${recap.stats.map((item) => `${escapeHtml(item.label)} ${escapeHtml(item.value)}`).slice(1).join(' · ')}</p>
       ${next.length ? `<p class="note">Next time: ${next.map(escapeHtml).join(' ')}</p>` : ''}
-      <p>Start a new campaign or load a saved one.</p>
+      <div class="demand-actions">
+        <button type="button" class="primary" data-cmd="play-again">Play again</button>
+        <button type="button" data-cmd="open-new">New campaign</button>
+        <button type="button" data-cmd="open-load">Load</button>
+      </div>
     </section>`;
 }
 
@@ -958,6 +963,33 @@ function councilTab() {
       </div>
     </section>` : ''}
     ${missions.visible ? missionCard(missions) : ''}
+    ${campaignGoalsCard()}
+  `;
+}
+
+function campaignGoalsCard() {
+  const progress = getObjectiveProgress(state);
+  const labels = state.objectives || [];
+  const victoryConditions = state.campaign?.victoryConditions || [];
+  const doneCount = progress.filter((item) => item.done).length;
+  const rows = progress.map((item, index) => {
+    const label = labels[index] || victoryConditions[index - 5]?.label || item.detail;
+    const detail = item.detail && item.detail !== label ? item.detail : '';
+    return `
+      <li class="${item.done ? 'done' : ''}">
+        <span class="goal-mark" aria-hidden="true">${item.done ? '✓' : '○'}</span>
+        <span>
+          <span class="goal-title">${escapeHtml(label)}</span>
+          ${detail ? `<small class="goal-detail">${escapeHtml(detail)}</small>` : ''}
+        </span>
+      </li>
+    `;
+  }).join('');
+  return `
+    <section class="card" id="campaignGoals">
+      <h2>Campaign goals <small class="muted">(${doneCount}/${progress.length})</small></h2>
+      <ul class="goal-list">${rows}</ul>
+    </section>
   `;
 }
 
@@ -1128,6 +1160,25 @@ function onDockClick(event) {
   if (cmd === 'dismiss-resume') {
     resumePrompt = null;
     renderDock();
+    return;
+  }
+  if (cmd === 'play-again') {
+    const scenario = SCENARIOS[state.campaign?.scenarioId] || SCENARIOS.founding;
+    const difficultyId = state.campaign?.difficultyId || scenario.difficultyId || 'standard';
+    startNewCampaign({
+      scenarioId: scenario.id,
+      difficultyId,
+      seed: campaignSeedFor(scenario, scenario.challenge ? 'scenario' : 'fresh', ''),
+      trials: activeTrials(state)
+    });
+    return;
+  }
+  if (cmd === 'open-new') {
+    openNewGame();
+    return;
+  }
+  if (cmd === 'open-load') {
+    openLoad();
     return;
   }
   if (cmd === 'fortify') fortifySelected();
@@ -2117,6 +2168,30 @@ function openLoad(statusMessage = '', statusTone = '') {
   });
 }
 
+function startNewCampaign({ scenarioId, difficultyId, seed, trials }) {
+  endingMemo = { id: '', result: null };
+  state = createGame({
+    scenarioId,
+    difficultyId,
+    seed,
+    trials: parseTrialIds(trials)
+  });
+  tab = 'field';
+  logFilter = 'all';
+  resumePrompt = null;
+  buildType = null;
+  clearArmedStrike();
+  endArmed = false;
+  modal.hidden = true;
+  getCommandHistory().clear();
+  const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
+  board.focus(city?.x ?? 7, city?.y ?? 16);
+  const trialNote = trialLabel(state) ? ` [Trial: ${trialLabel(state)}]` : '';
+  notice(`${state.campaign.scenarioName} begun on map ${state.seed}.${trialNote}`, 'good');
+  renderChrome();
+  paint();
+}
+
 function openNewGame() {
   dismissNotice();
   const defaultTrials = new Set(initialTrials);
@@ -2126,9 +2201,11 @@ function openNewGame() {
       <h2>New campaign</h2>
       <label>Scenario
         <select name="scenario">${Object.values(SCENARIOS).map((item) => `<option value="${item.id}">${escapeHtml(item.name)}</option>`).join('')}</select>
+        <p id="scenarioBrief" class="dialog-brief"></p>
       </label>
       <label>Difficulty
         <select name="difficulty">${Object.values(DIFFICULTY_PRESETS).map((item) => `<option value="${item.id}" ${item.id === 'standard' ? 'selected' : ''}>${escapeHtml(item.name)}</option>`).join('')}</select>
+        <p id="difficultyBrief" class="dialog-brief"></p>
       </label>
       <label>Map
         <select name="map">
@@ -2158,43 +2235,36 @@ function openNewGame() {
   // A procedural scenario is meant to be new each time, so it starts on a fresh map.
   const form = modal.querySelector('#newGame');
   const recordEl = form.querySelector('#newRecord');
-  const syncRecord = () => {
+  const scenarioBrief = form.querySelector('#scenarioBrief');
+  const difficultyBrief = form.querySelector('#difficultyBrief');
+  const syncMeta = () => {
     const data = new FormData(form);
-    if (recordEl) recordEl.textContent = standingRecordText(data.get('scenario') || 'founding', data.get('difficulty') || 'standard', data.getAll('trial'));
+    const scenarioId = data.get('scenario') || 'founding';
+    const difficultyId = data.get('difficulty') || 'standard';
+    if (scenarioBrief) scenarioBrief.textContent = SCENARIOS[scenarioId]?.text || '';
+    if (difficultyBrief) difficultyBrief.textContent = DIFFICULTY_PRESETS[difficultyId]?.text || '';
+    if (recordEl) recordEl.textContent = standingRecordText(scenarioId, difficultyId, data.getAll('trial'));
   };
   form.elements.scenario.addEventListener('change', () => {
     const picked = SCENARIOS[form.elements.scenario.value];
     form.elements.map.value = picked?.procedural && !picked.challenge ? 'fresh' : 'scenario';
-    syncRecord();
+    if (picked?.difficultyId && DIFFICULTY_PRESETS[picked.difficultyId]) {
+      form.elements.difficulty.value = picked.difficultyId;
+    }
+    syncMeta();
   });
-  form.addEventListener('change', syncRecord);
-  syncRecord();
+  form.addEventListener('change', syncMeta);
+  syncMeta();
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const data = new FormData(event.target);
     const scenario = SCENARIOS[data.get('scenario')] || SCENARIOS.founding;
-    const trials = parseTrialIds(data.getAll('trial'));
-    endingMemo = { id: '', result: null };
-    state = createGame({
+    startNewCampaign({
       scenarioId: scenario.id,
       difficultyId: data.get('difficulty') || scenario.difficultyId || 'standard',
       seed: campaignSeedFor(scenario, data.get('map'), data.get('seed')),
-      trials
+      trials: data.getAll('trial')
     });
-    tab = 'field';
-    logFilter = 'all';
-    resumePrompt = null;
-    buildType = null;
-    clearArmedStrike();
-    endArmed = false;
-    modal.hidden = true;
-    getCommandHistory().clear();
-    const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
-    board.focus(city?.x ?? 7, city?.y ?? 16);
-    const trialNote = trialLabel(state) ? ` [Trial: ${trialLabel(state)}]` : '';
-    notice(`${state.campaign.scenarioName} begun on map ${state.seed}.${trialNote}`, 'good');
-    renderChrome();
-    paint();
   });
 }
 

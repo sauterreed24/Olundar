@@ -448,6 +448,49 @@ button.primary, button.armed {
 
 .choice-hint.bad { color: var(--danger); }
 
+.goal-list {
+  list-style: none;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.36rem;
+}
+
+.goal-list li {
+  display: grid;
+  grid-template-columns: 1.1rem minmax(0, 1fr);
+  gap: 0.35rem;
+  align-items: start;
+  font-size: 0.86rem;
+  line-height: 1.32;
+}
+
+.goal-mark {
+  font-family: var(--sans);
+  font-weight: 700;
+  color: var(--muted);
+  text-align: center;
+}
+
+.goal-list li.done .goal-mark { color: #2f6c2e; }
+.goal-list li.done .goal-title { color: var(--muted); text-decoration: line-through; }
+
+.goal-detail {
+  display: block;
+  font-family: var(--sans);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.dialog-brief {
+  margin: 0.16rem 0 0;
+  font-family: var(--sans);
+  font-size: 0.76rem;
+  line-height: 1.32;
+  font-weight: 400;
+  color: var(--muted);
+}
+
 .card {
   background: linear-gradient(180deg, rgba(255, 252, 246, 0.96), rgba(244, 232, 208, 0.96));
   border: 1px solid rgba(90, 58, 28, 0.2);
