@@ -12,7 +12,7 @@ The Deadwalkers then march, raid, and spread blight. Barrow raids start around
 turn 6, and marches start at turn 12 on Standard. A Standard win takes about 65–100 turns.
 
 **Run it:** `npm ci && npm start`, then open http://localhost:4173.
-**Gate:** `npm run quality:check`, about 40–60 s and 70 checks. It must pass before any commit.
+**Gate:** `npm run quality:check`, about 40–60 s and 71 checks. It must pass before any commit.
 **Evaluator:** `node eval/run.mjs` plays tuning seeds and prints the scorecard.
 Add `--quick` for the 5 scorecard pairs (~50 s at n=10), `--set hold` for held-out seeds,
 `--n 20` for more seeds, and `--trials court,raiders,coffers` to measure open Trials.
@@ -41,9 +41,10 @@ Add `--quick` for the 5 scorecard pairs (~50 s at n=10), `--set hold` for held-o
   change the save version without a migration.
 - Controls: click to select, move, and strike (first touch tap previews a strike,
   second tap strikes; mouse stays single-click; tapping visible out-of-reach foes
-  inspects them; two-finger touch pinch zooms). `N` selects the next unit. `E`
-  ends the turn (press twice when units are idle). `T` toggles the enemy danger
-  zone. `Ctrl/Cmd+Z` undoes, and `Ctrl/Cmd+S` saves.
+  or revealed enemy buildings inspects them; two-finger touch pinch zooms). `N`
+  selects the next unit. `E` ends the turn (press twice when units are idle). `T`
+  toggles the enemy danger zone. `?` opens the War Table Guide & Audio Mixer.
+  `Ctrl/Cmd+Z` undoes, and `Ctrl/Cmd+S` saves.
 - Platform: no build step, and runs from GitHub Pages. Keep it light on old
   phones. Bump the `sw.js` cache name whenever shipped files change.
 - Identity: Roman-period war table, bright parchment and bronze look, and the
@@ -52,7 +53,7 @@ Add `--quick` for the 5 scorecard pairs (~50 s at n=10), `--set hold` for held-o
 - Don't publish, deploy, or add monetization.
 
 ## Scorecard (Standard unless noted; n=20 per cell; tune / held-out seeds; Trials OFF)
-| Check | Target | Baseline 647a926 | Round 7 end | Round 8 end (UI/save/board round; rules unchanged) |
+| Check | Target | Baseline 647a926 | Round 8 end | Round 9 end (UI/audio/board round; rules unchanged) |
 |---|---|---|---|---|
 | Skill gap: skilled − novice win rate | ≥ 50 pp | 90 / 90 pp | 95 / 90 pp ✅ | 95 / 90 pp ✅ (`n=20`; `90%` verified `--quick --n 10`) |
 | Fairness: skilled loss rate, Chronicle | ≤ 10% | 0 / 0% | 0 / 0% ✅ | 0 / 0% ✅ |
@@ -63,12 +64,12 @@ Add `--quick` for the 5 scorecard pairs (~50 s at n=10), `--set hold` for held-o
 | Tension: skilled wins with a close call | 15–60% | 11 / 0% | 5 / 0% ❌ | 5 / 0% ❌ (see Trial `raiders`) |
 | Readability: strikes from unseen attackers | ≤ 35% | 13 / 11% | 11 / 12% ✅ | 11 / 12% ✅ |
 | Advice works: guided novice has a mine by turn 30 | ≥ 80% | 0 / 0% | 95 / 95% ✅ | 95 / 95% ✅ |
-| Responsiveness: worst End Turn in Node | ≤ 60 ms | 1409 / 3406 ms | 43.0 / 38.4 ms ✅ | 43.0 / 38.4 ms ✅ (`52.2 ms` solo `--quick --n 10`) |
-| Desktop 1280px & phone layout + touch/autosave/goals/pinch/minimap/Trials UI (Chromium suites + `quality:check`) | all pass | dialogs unclickable; 4/8 phone, 6/8 desktop | 9/9 ✅ (69/69 quality checks) | **13/13 ✅** (70/70 quality checks; turn autosave + Resume banner, delete/export/import, Campaign Goals, New briefs + Weekly locks, ending replay, pinch-to-zoom, faction-aware minimap, offline PWA precache) |
+| Responsiveness: worst End Turn in Node | ≤ 60 ms | 1409 / 3406 ms | 43.0 / 38.4 ms ✅ | 43.0 / 38.4 ms ✅ (`56.7 ms` solo `--quick --n 10`) |
+| Desktop 1280px & phone layout + touch/autosave/goals/guide/mixer/Locate/Trials UI (Chromium suites + `quality:check`) | all pass | dialogs unclickable; 4/8 phone, 6/8 desktop | 13/13 ✅ (70/70 quality checks) | **13/13 ✅** (71/71 quality checks; rich building cards + enemy/Portal inspect, unitCard quick-strike with counterblow + fatal confirm, Siege Ops & Diplomacy Locate with ping, Weekly Challenge score export + Trial lock, `?` Guide & Audio Mixer + fixed music bus routing) |
 
-Round 8 changed only `src/play/*`, `src/trials.js`, `sw.js`, and `tools/quality-check.mjs` (zero edits to `src/rules.js`), so the `n=20` bot numbers from Round 6 are exact and confirmed unchanged on a solo `--quick --n 10` run (`53.7 s`).
+Round 9 changed only `index.html`, `src/engine/audio.js`, `src/play/*`, `sw.js`, and `tools/quality-check.mjs` (zero edits to `src/rules.js`), so the `n=20` bot numbers from Round 6 are exact and confirmed unchanged on a solo `--quick --n 10` run (`53.2 s`).
 
-Checks for a human (bots can't judge these): how the one-tap Resume banner, Save delete/export/import, Campaign Goals checklist, New Campaign briefs, ending Play again flow, two-finger pinch-to-zoom, upgraded faction/Vorgath/danger minimap, and the 3 open Trials (`court`, `raiders`, `coffers`) feel on a real phone.
+Checks for a human (bots can't judge these): how the rich building cards & Bone Portal inspection, `In strike range` quick-strike buttons, one-tap `Locate` map jumps, `?` War Table Guide & Audio Mixer sliders, Weekly Challenge score export, and the 3 open Trials (`court`, `raiders`, `coffers`) feel on a real phone.
 
 ## Backlog (top first)
 1. **Tension & Hollow Crown challenge:** open Trials `court` and `raiders` are
@@ -78,9 +79,9 @@ Checks for a human (bots can't judge these): how the one-tap Resume banner, Save
    (whether Sun-Steel / Emergency Levy costs and cooldowns feel right).
 3. **Harder Responsiveness bar (future):** End Turn passes `≤ 60 ms` (`43.0 / 38.4 ms`).
    Next hotspot if needed is `updateVisibility` (~3%).
-4. **Compact war-table visual polish (future):** consider an optional subtle
-   minimap legend tooltip or compact turn-recap breakdown in the Chronicle if
-   players ask for deeper post-turn telemetry.
+4. **Compact turn-recap chronicle (future):** optional compact turn-by-turn
+   economic/casualty summary in the Log tab if players want deeper post-turn
+   telemetry.
 
 ## Alternatives (strong losers worth revisiting)
 - **Vorgath's Court v2/v3 (boss nerf + Onager blight ward):** dropped in Round 5
@@ -93,24 +94,28 @@ Checks for a human (bots can't judge these): how the one-tap Resume banner, Save
   close calls. Revisit only after `court` / `raiders` verdicts.
 
 ## Strategy (kinds of change and hit rate)
-- Bug fixes found by bots, real-browser play, or independent review: 9/9 kept.
-  Highest value per hour (Round 8 independent review caught off-canvas touch
-  pointer leak, `.resume-card` CSS cascade override, unlocked Weekly Challenge
-  controls, stale movement-field cache, and missing `sw.js` offline data JSONs).
+- Bug fixes found by bots, real-browser play, or independent review: 10/10 kept.
+  Highest value per hour (Round 9 independent review caught `forecast.counter`
+  mismatch in quick-strike previews, `createMusicBed` routing to `buses.ambient`
+  instead of `buses.music`, unreachable enemy `buildingCard`, and Sun Shrine
+  omitted morale yield).
 - Performance with a reference-equivalence proof: 3/3 kept (now passes `≤ 60 ms`).
-- Mobile layout, controls, and tactical clarity: 10/10 kept (Rounds 4–8: phone bar,
+- Mobile layout, controls, and tactical clarity: 12/12 kept (Rounds 4–9: phone bar,
   compact dock, touch strike preview, mobile Undo, tab auto-focus, Council/Diplomacy
-  previews & badges, Diplomacy promises/demands/memory, touch enemy inspect, map
-  zoom/center + two-finger pinch-to-zoom, accurate Enemy Danger Zone on board &
-  minimap, adaptive tap-to-dismiss toast, filterable Chronicle Log, faction/boss
-  minimap). Directly noticeable in the first minutes on a phone.
-- Feel and sound: 1/1 kept (Round 5 audio cues & soundscape).
+  previews & badges, Diplomacy promises/demands/memory, touch enemy & building
+  inspect, map zoom/center + two-finger pinch-to-zoom, accurate Enemy Danger Zone
+  on board & minimap, adaptive tap-to-dismiss toast, filterable Chronicle Log,
+  faction/boss minimap, rich building yields/upgrades, quick-strike strip, Siege
+  Operations + one-tap `Locate` map jumps). Directly noticeable in the first
+  minutes on a phone.
+- Feel and sound: 2/2 kept (Round 5 audio cues & soundscape; Round 9 persisted
+  Audio Mixer sliders + fixed music bus routing).
 - Opt-in Trials for core mechanic / new-decision ideas: 3/3 shipped cleanly
   (`court`, `raiders`, `coffers` — 3 of 4 max open slots used); 2 heavy variants
   rejected before shipping.
-- Onboarding / goals / persistence / replayability: 8/8 kept (Round 8 added turn
-  autosave + Resume banner + delete/export/import, Campaign Goals checklist, live
-  New Campaign briefs, and ending-card Play again).
+- Onboarding / goals / persistence / replayability: 9/9 kept (Round 8 autosave +
+  Resume + save transfer + Campaign Goals + New briefs + Play again; Round 9 `?`
+  War Table Guide + Minimap Legend + Weekly Challenge score export).
 - Difficulty tuning without addressing AI structure: 0/4 (Round 3). Avoid.
 
 ## Playbook (provisional unless marked)
@@ -130,47 +135,45 @@ Checks for a human (bots can't judge these): how the one-tap Resume banner, Save
   single game before blaming game balance.
 - Bots must pace cohesion against their vanguard, not fresh recruits at the capital.
 - Touch devices have no hover state: first tap on an attackable target previews
-  (`armedStrike`), tapping an out-of-reach visible target inspects (`touchInspect`),
-  and every cancel path AND non-Field tab must clear or switch to Field.
+  (`armedStrike`), tapping an out-of-reach visible target or revealed building
+  inspects it, and every cancel path AND non-Field tab must clear or switch to Field.
 - `sanitizeSlotName` caps names at 48 chars — keep combined Trial save names ≤ 48
   and export filename slugs compact (`≤ 26` chars) so re-imports never clip mid-turn.
 - Never construct `AudioContext` on boot before a user gesture; wrap mixer setup in `try/catch`.
 - Every modal `.dialog` needs `max-height: calc(100dvh - 2rem); overflow-y: auto;`,
   must block gameplay shortcuts while open, must close on `Escape` from inputs, and
   must dismiss active toasts on open.
-- *(confirmed, Round 6→8)* When hiding Field-only chrome (`#glance`, `endingCard`)
+- *(confirmed, Round 6→9)* When hiding Field-only chrome (`#glance`, `endingCard`)
   on non-Field tabs, audit every interaction that updates `#glance` or ends the
   game (including redo) so it switches `tab = 'field'` and calls `renderDock()`.
-- *(confirmed, Round 6→8)* In zoomable boards, clamp `view.zoom` to `96 / baseTile`,
+- *(confirmed, Round 6→9)* In zoomable boards, clamp `view.zoom` to `96 / baseTile`,
   guard `wheel` against `deltaY === 0`, re-clamp camera on `resize()`, and base
   minimap scale on `baseTile`.
-- *(confirmed, Round 7→8)* Any tactical overlay (`dangerZone`) must mirror exact
-  AI rules (`forcedMarchBonus`, `passFriendly` for marching Deadwalkers, 1-step
-  `aiMoveToward` for non-marchers/living units) and include `state.seed`, unit
-  `march`/`type`, and symmetric `isEnemy` in its cache key.
-- *(confirmed, Round 7→8)* Always check `:root` CSS custom property names before
-  referencing `var(--...)` in `play.css` — undefined vars silently turn badges transparent.
-- *(provisional, Round 8)* Functions wired directly to `addEventListener('click', fn)`
-  receive a `PointerEvent` as their first argument — guard optional string params
-  with `typeof arg === 'string'` (caught visually on `openLoad`).
-- *(provisional, Round 8)* Multi-touch `activePointers` trackers must clean up on
-  `lostpointercapture`, off-canvas `window` `pointerup`/`pointercancel`, `blur`,
-  and `visibilitychange`, and rebase `pinch.distance` on 3-to-2 finger lifts.
-- *(provisional, Round 8)* Place `.card.<modifier>` styles after `.card` and responsive
-  `@media .card` rules with `.card.<modifier>` specificity, and clear `board.clearMotion()`
-  + `view.fieldKey`/`view.buildKey` on every campaign Load/Start.
-- *(provisional, Round 8)* Wrap every `localStorage` read/write/remove in safe helpers,
-  and ensure `sw.js` `APP_SHELL_ASSETS` precaches every `data/*.json` imported by `src/content.js`.
+- *(confirmed, Round 7→9)* Any tactical overlay (`dangerZone`) must mirror exact
+  AI rules and check `:root` CSS custom property names before referencing `var(--...)`.
+- *(confirmed, Round 8→9)* Guard direct click callbacks against `PointerEvent` args,
+  clean up multi-touch `activePointers` on `lostpointercapture`/off-canvas lifts/`visibilitychange`,
+  place `.card.<modifier>` and `.dialog label.<modifier>` with sufficient specificity
+  after base rules, wrap `localStorage` in safe helpers, and precache every `data/*.json`
+  in `sw.js`.
+- *(provisional, Round 9)* Always verify exact return property names of `src/rules.js`
+  helpers (`forecastUnitAttack` uses `counter`/`attackerHp`, `getChallengeLeaderboardExport`
+  uses `leaderboard.entries[0].score`, `incomeForBuilding` includes `morale`) before
+  wiring UI readouts, and back them with behavioral assertions in `quality-check.mjs`.
+- *(provisional, Round 9)* Range sliders for persisted integer defaults must use
+  `step="1"` (so defaults like `58`/`72` don't snap out of sync with `<output>`),
+  and JSON volume restores must validate `typeof val === 'number'` so `null`/`""`
+  never coerce to `0%`.
 
 ## Playtest notes
 *(None yet — add your phone playtest reactions here with dates, e.g. "keep court", "drop raiders", "keep coffers", or feel notes.)*
 
 ## Trials (3 of 4 max open)
 All trials are **OFF by default**, toggleable on a phone via **New campaign → Trials**
-checkboxes or URL flags (`?try=court`, `?try=raiders`, `?try=coffers`, or comma-combined),
-and isolate all saves (`olundar.deadwalker.trialSaveSlots`), autosaves
-(`olundar.deadwalker.trialAutosave`), and personal records
-(`olundar.deadwalker.trialRecords`) from normal progress.
+checkboxes or URL flags (`?try=court`, `?try=raiders`, `?try=coffers`, or comma-combined;
+disabled for ranked Weekly Challenge runs), and isolate all saves
+(`olundar.deadwalker.trialSaveSlots`), autosaves (`olundar.deadwalker.trialAutosave`),
+and personal records (`olundar.deadwalker.trialRecords`) from normal progress.
 
 | Trial | Switch | What changes | Measured (`--quick --n 10`, tune / hold) vs Default OFF (`n=10`, tune / hold) |
 |---|---|---|---|
@@ -179,38 +182,38 @@ and isolate all saves (`olundar.deadwalker.trialSaveSlots`), autosaves
 | **War Coffers** | `?try=coffers` or New dialog | Unlocks two Council treasury orders (3-turn cooldown) to spend banked surplus: **Forge Sun-Steel** (`30 gold, 14 iron`: +2 attack this turn) and **Emergency Levy** (`30 food, 24 gold`: instant Spear Guard at Olundar Prime). | **OFF:** Skill gap 90/90%, Fairness 0/0% Chron · 10/10% Std, Hollow Crown 100/100%, Std win turn 65/66.<br>**ON (`coffers`):** Skill gap 100/90%, Fairness 0/0% Chron · 0/10% Std, Hollow Crown 90/90% (`22%` close calls on hold), Std win turn 65/62, worst End Turn 41.3/32.6 ms (`DETERMINISM: EXACT MATCH`). |
 
 ## Log
-### Rounds 1–7 (condensed; details in git history and merged commits on `main`)
+### Rounds 1–8 (condensed; details in git history and merged commits on `main`)
 - **Rounds 1–4:** Built `eval/` (4 seeded bots + menu playthrough). Fixed boss counterblow portal bug, seeded upkeep roll, unclickable dialogs, `findPath` performance (`1.4 s → ~0.1 s`), actionable iron advice (`0% → 95%`), fresh map seeds, city `+1` stone/turn, end-of-campaign recap + personal records, and wrapped phone resource bar (`4/8 → 8/8`).
 - **Round 5:** Compact phone header/dock, desktop `8/8` resources, touch tap-to-preview strikes, top-bar Undo + `Ctrl/Cmd+S`, per-command audio cues & soundscape, fixed `skilledTurn` vanguard cohesion freeze + `--quick`/`--trials` evaluator flags, shipped Trials `court` and `raiders`, and fixed 7 independent-review bugs.
 - **Round 6:** Route-identical flat typed-array `searchFrom` optimization (Responsiveness `95.8 / 92.7 ms ❌ → 43.0 / 38.4 ms ✅` across 200 games, 0 route differences in 7,260 probes); auto-focus `Field` tab + Council/Diplomacy previews & alert badges + live Personal Records + coalition victory recap; touch enemy inspection with HP/ATK/RNG + `.seat-dawn` pills + map zoom/center controls; shipped Trial `coffers` (**War Coffers**); fixed 8 independent-review bugs.
-- **Round 7 (merged to `main` in PR #167):** Wired Diplomacy promises/demands/memory, added AI-accurate Enemy Danger Zone (`!` / `T`) overlay, refined adaptive tap-to-dismiss toast & `All / War / Realm` Chronicle Log, and fixed 8 independent-review bugs.
+- **Round 7 (merged to `main`, PR #167):** Wired Diplomacy promises/demands/memory, added AI-accurate Enemy Danger Zone (`!` / `T`) overlay, refined adaptive tap-to-dismiss toast & `All / War / Realm` Chronicle Log, and fixed 8 independent-review bugs.
+- **Round 8 (merged to `main`, PR #168):** Added turn autosave + one-tap Resume banner + Load delete/export/import, live Campaign Goals checklist + New Campaign briefs + Weekly Challenge locks + ending replay buttons, two-finger touch pinch-to-zoom + faction/boss/danger minimap, offline PWA JSON precaching, and fixed 9 independent-review bugs.
 
-### Round 8 — Turn Autosave & Save Transfer, Campaign Goals & Replay Flow, Pinch-to-Zoom & Tactical Minimap
-Eliminated phone tab-eviction progress loss, cleared Backlog #4 (save delete/export/import), surfaced hidden Campaign Goals & scenario/difficulty descriptions with one-tap ending replay, and added native two-finger pinch-to-zoom plus a faction- and threat-aware tactical minimap.
+### Round 9 — Rich Building & Combat Intel, One-Tap Locate Navigation, and War Table Guide & Audio Mixer
+Turned building upgrades, mobile melee/ranged strikes, cross-map navigation, Weekly Challenge scoring, and sound/legend discovery into effortless one-tap experiences while fixing a real pre-existing Web Audio bus routing bug.
 
-**Kept (4 commits on `improve/round-8-autosave-feel-replay`):**
-1. **Turn autosave, one-tap Resume banner, and save delete/export/import (`6a27c1e`):**
-   Autosaves on every `endTurn` into isolated `olundar.deadwalker.autosave` (normal) or `TRIAL_AUTOSAVE_KEY` (`olundar.deadwalker.trialAutosave`, Trials), clears on campaign end, shows a non-intrusive one-tap **Resume turn N** banner on reload, and upgrades the Load modal with Autosave / Trial autosave, per-slot Export (`↓`) & Delete (`×`), and `.json` Import routing trial vs normal saves separately. Visually inspecting Chromium screenshots also caught `[object PointerEvent]` leaking into `openLoad(statusMessage)` before commit.
-2. **Campaign Goals checklist, live New Campaign briefs, and ending replay buttons (`9d2f1cb`):**
-   Surfaced `getObjectiveProgress(state)` as a live `✓`/`○` **Campaign goals** checklist on the Council tab; added live scenario & difficulty description briefs and recommended difficulty auto-selection in **New campaign**; replaced dead-end text on `endingCard()` with one-tap **Play again** (same scenario, difficulty, and active trials on a fresh seed — or locked seed for Weekly Challenge), **New campaign**, and **Load** buttons.
-3. **Two-finger touch pinch-to-zoom, `pointercancel` safety, and smarter tactical minimap (`3eee1e6`):**
-   Added smooth two-finger pinch-to-zoom on `#board` with tap-suppression until all fingers lift, plus `pointercancel` cleanup; fixed `paintMinimap()` (which previously painted hostile living units in Olundar gold and Vorgath identically to a Bone Thrall) to distinguish Olundar ready/spent, Pact allies, neutral living, hostile living, Deadwalkers, Vorgath (larger crimson-rimmed marker), revealed March Wave & Barrow Raid rings, and subtle crimson Danger Zone tint when `!` is active. Added quality check #70.
-4. **Independent review fixes (`a464c8e`):**
-   Separate skeptical `research` subagent reviewed `main..HEAD` without seeing our reasoning and caught 9 concrete issues, all fixed and locked in with behavioral + Chromium regression checks (70/70 quality checks, 13/13 Chromium tests):
-   - Prevented ghost touch pointer leaks on off-canvas `pointerup`/`pointercancel`, `lostpointercapture`, and `visibilitychange`, and rebased `pinch.distance` on 3-to-2 finger lifts.
-   - Moved `.card.resume-card` rules after `.card` and responsive `@media .card` so the bronze-gold accent stripe and compact spacing actually render.
-   - Locked Difficulty/Map/Seed in **New campaign** when **Weekly Challenge** is selected so briefs and personal records match enforced Legion rules.
-   - Added `board.clearMotion()` on New/Load/Play again and reset `view.fieldKey`/`view.buildKey` in `board.focus()` to eliminate bleed animations and stale movement overlays on current-turn reloads.
-   - Normalized `readAutosave()`, added autosave clear (`×`) buttons, auto-cleared corrupt autosaves in Load dialog, wrapped all `localStorage` calls in safe error-handled helpers, synced victory Undo/Redo with autosave & Field tab, deduplicated the scenario Bone Portal goal on Council, fixed valid `<label>` HTML & import/export copy, distinguished Pact ally (`#79b8e6`) vs neutral living (`#d8c29a`) on the minimap, and precached all 8 missing `data/*.json` files in `sw.js` (`v180`) for offline PWA boot.
+**Kept (4 commits on `improve/round-9-command-intel-guide`):**
+1. **Rich building cards, People chip focus, and `unitCard` quick-strike strip (`f83a6a0`):**
+   Upgraded `buildingCard()` with live per-turn yields (`incomeForBuilding`), exact Tier+1 upgrade previews (`upgradePreviewText`), **Max tier (Tier 3)** state (removing broken Upgrade clicks), training queue cap (`Queue X/Y`) & turn speeds, and enemy/Bone Portal intel; enabled tapping the **People** chip to jump to Olundar Prime; added an **In strike range** quick-strike strip inside `unitCard()` so mobile players can pick exact targets cleanly without fat-finger tile misses.
+2. **Midgame Siege Operations, one-tap `Locate` map jumps, and Weekly Challenge score export (`e465497`):**
+   Surfaced `getSiegeOperations(state)` on `Council` with fog-safe **Locate** buttons for revealed strongholds, visible Vorgath, and the Bone Portal; added **Locate** buttons to discovered Diplomacy capitals and active Aftermath Missions; surfaced Weekly Challenge score and one-tap **Export score (.json)** on `endingCard()`.
+3. **`?` War Table Guide modal, Minimap Legend, and persisted Audio Mixer (`3bb573b`):**
+   Added a compact `?` map control button (and `?` shortcut) opening a scrollable Roman-parchment guide with a 4-slider persisted Audio Mixer (Master, Music, Ambience, Effects & UI — boot-safe with 0 `AudioContext` creations on load), a pixel-matched Minimap Legend, and Touch/Keyboard controls reference. Added quality check #71.
+4. **Independent review fixes (`b0fe86c`):**
+   Separate skeptical `research` subagent reviewed `main..HEAD` without seeing our reasoning and caught 14 concrete findings (2 HIGH, 6 MEDIUM, 6 LOW), all fixed and verified with behavioral check #71 + 13/13 Chromium tests:
+   - **HIGH:** Fixed `strikeTargetsBlock()` reading `forecast.counter` & `forecast.attackerHp` (instead of nonexistent `counterDamage`/`attackerLethal`), added duplicate-target coordinates, and required 2-tap confirmation (`Confirm strike`) for fatal-counterblow or reforming-portal quick-strikes.
+   - **HIGH:** Fixed `createMusicBed()` in `src/engine/audio.js` connecting exploration/tension music beds to `buses.music` instead of `buses.ambient` so the Music volume slider actually controls music.
+   - **MEDIUM:** Made revealed non-Olundaran buildings (Bone Portal, strongholds, neighbor capitals) inspectable via `actOnTile()` → `buildingCard()` (guarding enemy queues & Olundar `sharesYield`/`reachersFor`/`approachFor`); added Sun Shrine `'morale'` to building yields & upgrade previews; fixed valid HTML `<div>` in `siegeOperationsCard()`; switched Audio Mixer sliders to `step="1"` and `.dialog label.mixer-row` specificity; disabled Trials on ranked Weekly Challenge runs and flagged trial challenge exports unranked.
+   - **LOW:** Tightened `initAudioMixer()` to `typeof parsed[id] === 'number'`, added the green Barrow raid ring to the Minimap Legend (balanced 5×2 grid), focused Olundar Prime with a visual ping on People chip (avoiding Tier 3 upgrade advice), and added a visual `mark` ping + empty-coord guard to `Locate`.
 
 **Rejected:** None this round (all 3 candidates shipped cleanly after independent-review hardening).
 
 **Process failures & improvement:**
-- (a) Wiring `openLoad(statusMessage = '')` directly to `#loadTop`'s `click` event leaked `[object PointerEvent]` until visual screenshot inspection caught it.
-- (b) Initial two-finger touch tracker relied only on `canvas` `pointerup`/`pointercancel` and `window.blur`, missing uncaptured off-canvas pointer lifts and `lostpointercapture`, and early `.resume-card` CSS was silently overridden by `.card` later in `play.css` — both caught by Independent Review.
-- **Reusable fix & prediction:** Upgraded quality check #70 with behavioral transfer/objectives tests plus static guards for `typeof statusMessage === 'string'`, `lostpointercapture`/`visibilitychange`, `.card.resume-card` ordering, `board.clearMotion()` + `view.fieldKey` resets, safe storage helpers, and complete `sw.js` JSON precaching. Prediction: next round, touch gestures, save/load dialogs, and offline PWA installs will remain leak-free and visually faithful across phones.
+- (a) Assumed `forecastUnitAttack` returned `counterDamage`/`attackerLethal` (like post-combat `attackUnit`) instead of `counter`/`attackerHp`, and assumed `getChallengeLeaderboardExport` returned `.entry.score` instead of `.leaderboard.entries[0].score` — the second was caught by Chromium testing and the first by Independent Review.
+- (b) Writing `!mine` intel in `buildingCard()` without verifying `actOnTile()` could select non-Olundar buildings left it unreachable until Independent Review caught it.
+- **Reusable fix & prediction:** Upgraded check #71 with behavioral `forecastUnitAttack` + `createMusicBed` bus-routing + `incomeForBuilding` morale + `revealedBuilding` assertions. Prediction: next round, UI wrappers over `rules.js` forecasts and engine helpers will verify exact field names behaviorally before first test run.
 
-**Round 8 total gain:** High player-facing gain — protects mobile sessions against tab eviction with one-tap Resume & full save transfer, turns campaign objectives and replays into crisp one-tap flows, brings native pinch-to-zoom and a real faction/threat tactical minimap to phones, and fixes offline PWA JSON precaching.
+**Round 9 total gain:** High player-facing gain — eliminates guesswork on building upgrades, mobile combat targeting, cross-map navigation, and minimap symbols while exposing real per-bus audio controls and fixing music bus routing.
 
 ## Decisions for me
 *(None right now — all 3 open Trials (`court`, `raiders`, `coffers`) remain off by default awaiting your phone playtest verdict.)*
