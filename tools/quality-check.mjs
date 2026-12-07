@@ -2367,6 +2367,22 @@ check('Round 7 Diplomacy promises/demands, Danger Zone overlay, and Log filters 
   assert(html.includes('id="dangerToggle"'), 'index.html must include the #dangerToggle map control.');
 });
 
+check('Round 8 autosave isolation, save transfer, Campaign Goals, briefs, pinch-zoom, and smarter minimap hold', () => {
+  const trialsJs = readProjectFile('src/trials.js');
+  assert(trialsJs.includes("export const TRIAL_AUTOSAVE_KEY = 'olundar.deadwalker.trialAutosave';"), 'Trial autosave key must be exported and isolated from normal autosave.');
+  const playJs = readProjectFile('src/play/main.js');
+  assert(playJs.includes('TRIAL_AUTOSAVE_KEY') && playJs.includes("const AUTOSAVE_KEY = 'olundar.deadwalker.autosave';"), 'Play UI must keep normal and trial autosaves separate.');
+  assert(playJs.includes('removeSaveSlot') && playJs.includes('importSaveSnapshot') && playJs.includes('resumeBanner()'), 'Play UI must wire save delete, export/import transfer, and Resume banner.');
+  assert(playJs.includes("typeof statusMessage === 'string'"), 'openLoad must guard against PointerEvent passed by click listener.');
+  assert(playJs.includes('getObjectiveProgress') && playJs.includes('campaignGoalsCard()'), 'Council tab must show live Campaign Goals progress.');
+  assert(playJs.includes('scenarioBrief') && playJs.includes('difficultyBrief') && playJs.includes("cmd === 'play-again'"), 'New dialog briefs and ending Play again button must be wired.');
+  assert(playJs.includes('activePointers') && playJs.includes('pinchDistance') && playJs.includes("canvas.addEventListener('pointercancel', onPointerCancel)"), 'Touch pinch-to-zoom and pointercancel cleanup must be wired.');
+  const boardJs = readProjectFile('src/play/board.js');
+  assert(boardJs.includes('paintMinimap(ctx, state, frame, selectedUnit, field, route, buildType ? sites : null, buildType, dawn, selectedBuilding, danger)'), 'paint() must pass danger zone to paintMinimap.');
+  assert(/function paintMinimap[\s\S]*?unit\.type === 'lichBoss'[\s\S]*?isEnemy\(state, 'olundar', unit\.faction\)/.test(boardJs), 'Minimap must distinguish Vorgath, Olundar, allied, and hostile living units.');
+  assert(/function paintMinimap[\s\S]*?getMarchWaves\(state\)/.test(boardJs), 'Minimap must display revealed march rally markers.');
+});
+
 for (const { name, fn } of checks) {
   try {
     fn();

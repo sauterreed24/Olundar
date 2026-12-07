@@ -102,6 +102,8 @@ let endArmed = false;
 let tab = 'field';
 let logFilter = 'all';
 let pointer = null;
+const activePointers = new Map();
+let pinch = null;
 let ledgerPulse = new Set();
 let freshCompany = new Set();
 
@@ -135,9 +137,15 @@ function boot() {
   };
   requestAnimationFrame(fit);
   window.addEventListener('resize', fit);
+  window.addEventListener('blur', () => {
+    activePointers.clear();
+    pinch = null;
+    pointer = null;
+  });
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerup', onPointerUp);
+  canvas.addEventListener('pointercancel', onPointerCancel);
   canvas.addEventListener('pointerleave', () => {
     if (!armedStrike && !touchInspect) hover = null;
     paint();
@@ -1215,7 +1223,26 @@ function capturePointer(id) {
   }
 }
 
+function pinchDistance(pointers) {
+  const list = [...pointers.values()];
+  if (list.length < 2) return 0;
+  return Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y);
+}
+
 function onPointerDown(event) {
+  if (event.pointerType === 'touch') {
+    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    capturePointer(event.pointerId);
+    if (activePointers.size >= 2) {
+      pinch = { distance: Math.max(1, pinchDistance(activePointers)), active: true };
+      pointer = null;
+      return;
+    }
+    if (pinch?.active) {
+      pointer = null;
+      return;
+    }
+  }
   const mapTile = board.minimapAt(event.clientX, event.clientY);
   if (mapTile) {
     pointer = { minimap: true, id: event.pointerId, moved: true };
@@ -1240,6 +1267,25 @@ function clearArmedStrike() {
 }
 
 function onPointerMove(event) {
+  if (event.pointerType === 'touch' && activePointers.has(event.pointerId)) {
+    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pinch?.active) {
+      if (activePointers.size >= 2) {
+        const nextDist = pinchDistance(activePointers);
+        const ratio = nextDist / Math.max(1, pinch.distance);
+        if (Math.abs(ratio - 1) >= 0.04) {
+          const delta = Math.max(-0.25, Math.min(0.25, (ratio - 1) * 0.85));
+          if (board.zoomBy(delta)) {
+            pinch.distance = Math.max(1, nextDist);
+            paint();
+          } else if ((delta > 0 && ratio > 1.15) || (delta < 0 && ratio < 0.85)) {
+            pinch.distance = Math.max(1, nextDist);
+          }
+        }
+      }
+      return;
+    }
+  }
   if (pointer?.minimap && pointer.id === event.pointerId) {
     const mapTile = board.minimapAt(event.clientX, event.clientY);
     if (mapTile) {
@@ -1271,6 +1317,15 @@ function onPointerMove(event) {
 }
 
 function onPointerUp(event) {
+  if (event.pointerType === 'touch') {
+    activePointers.delete(event.pointerId);
+    if (pinch?.active) {
+      if (activePointers.size === 0) pinch = null;
+      pointer = null;
+      return;
+    }
+  }
+  if (pointer && pointer.id !== event.pointerId) return;
   if (pointer?.minimap) {
     pointer = null;
     return;
@@ -1282,6 +1337,12 @@ function onPointerUp(event) {
   const tile = board.tileAtPoint(event.clientX, event.clientY);
   pointer = null;
   if (tile) actOnTile(tile, event.pointerType || 'mouse');
+}
+
+function onPointerCancel(event) {
+  activePointers.delete(event.pointerId);
+  if (activePointers.size === 0) pinch = null;
+  if (pointer?.id === event.pointerId || activePointers.size > 0) pointer = null;
 }
 
 function armOrAttack(selected, target, targetType, tile, pointerType) {
