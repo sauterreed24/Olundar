@@ -17,7 +17,7 @@ import {
 } from '../src/engine/commands.js';
 import { makeRng } from '../src/map.js';
 import { RECORDS_KEY, fallCause, noteCampaignEnd, parseRecords, recordKey, recordsFor, recordsStorageKey } from '../src/records.js';
-import { TRIAL_RECORDS_KEY, TRIAL_SAVE_SLOTS_KEY, isTrialGame, parseTrialIds, trialsFromSearch } from '../src/trials.js';
+import { TRIAL_AUTOSAVE_KEY, TRIAL_RECORDS_KEY, TRIAL_SAVE_SLOTS_KEY, isTrialGame, parseTrialIds, trialsFromSearch } from '../src/trials.js';
 import { referenceFindPath } from '../eval/reference/find-path.mjs';
 import { DEFAULT_SETTINGS, MAP_SCALE_PRESETS, MOTION_MODES, normalizeSettings, validateSettingsConfig } from '../src/settings.js';
 import { DEFAULT_COSMETIC_PROFILE, cosmeticStyleForUnit, normalizeCosmeticProfile, readCosmeticProfile, saveCosmeticProfile, setSelectedCosmetics, updateCosmeticProfileFromState, validateCosmeticsConfig } from '../src/cosmetics.js';
@@ -2365,6 +2365,46 @@ check('Round 7 Diplomacy promises/demands, Danger Zone overlay, and Log filters 
   assert(!css.includes('var(--crimson)') && !css.includes('var(--ink-soft)'), 'play.css must not reference undefined CSS variables --crimson or --ink-soft.');
   const html = readProjectFile('index.html');
   assert(html.includes('id="dangerToggle"'), 'index.html must include the #dangerToggle map control.');
+});
+
+check('Round 8 autosave isolation, save transfer, Campaign Goals, briefs, pinch-zoom, and smarter minimap hold', () => {
+  assert(TRIAL_AUTOSAVE_KEY === 'olundar.deadwalker.trialAutosave', 'Trial autosave key must be exported and isolated from normal autosave.');
+  // Behavioral checks: importSaveSnapshot preserves Trial vs normal identity & removeSaveSlot deletes cleanly.
+  const normalGame = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'R8-Transfer-Normal' });
+  const trialGame = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'R8-Transfer-Trial', trials: ['court'] });
+  const normalImport = importSaveSnapshot(serializeState(normalGame), { fileName: 'olundar-founding-t1.json' });
+  const trialImport = importSaveSnapshot(serializeState(trialGame), { fileName: 'olundar-court-t1.json' });
+  assert(!isTrialGame(normalImport.state), 'Imported normal save must stay normal.');
+  assert(isTrialGame(trialImport.state), 'Imported trial save must stay isolated as a trial.');
+  const slotsAfterDelete = removeSaveSlot(upsertSaveSlot([], normalImport.slot), normalImport.slot.id);
+  assert(slotsAfterDelete.length === 0, 'removeSaveSlot must remove the targeted slot cleanly.');
+  const weeklyProgress = getObjectiveProgress(createGame({ scenarioId: 'weeklyChallenge', difficultyId: 'legion', seed: 'Weekly-Challenge' }));
+  assert(weeklyProgress.length >= 6, 'getObjectiveProgress must include base and scenario victory conditions.');
+
+  const playJs = readProjectFile('src/play/main.js');
+  assert(playJs.includes('TRIAL_AUTOSAVE_KEY') && playJs.includes("const AUTOSAVE_KEY = 'olundar.deadwalker.autosave';"), 'Play UI must keep normal and trial autosaves separate.');
+  assert(playJs.includes('removeSaveSlot') && playJs.includes('importSaveSnapshot') && playJs.includes('resumeBanner()'), 'Play UI must wire save delete, export/import transfer, and Resume banner.');
+  assert(playJs.includes("typeof statusMessage === 'string'"), 'openLoad must guard against PointerEvent passed by click listener.');
+  assert(playJs.includes('readStorage(') && playJs.includes('writeStorage(') && playJs.includes('data-delete-autosave'), 'Save/load paths must use safe storage helpers and allow clearing autosaves.');
+  assert(playJs.includes('getObjectiveProgress') && playJs.includes('campaignGoalsCard()') && playJs.includes('hasScenarioPortal'), 'Council tab must show deduplicated live Campaign Goals progress.');
+  assert(playJs.includes('scenarioBrief') && playJs.includes('difficultyBrief') && playJs.includes('applyScenarioLocks') && playJs.includes("cmd === 'play-again'"), 'New dialog briefs, Weekly Challenge locks, and ending Play again button must be wired.');
+  assert(playJs.includes('activePointers') && playJs.includes('pinchDistance') && playJs.includes('lostpointercapture') && playJs.includes('visibilitychange'), 'Touch pinch-to-zoom must clean up on pointercancel, lostpointercapture, visibilitychange, and off-canvas lifts.');
+  assert(/function startNewCampaign[\s\S]*?board\.clearMotion\(\);/.test(playJs) && /function loadSavedSnapshot[\s\S]*?board\.clearMotion\(\);/.test(playJs), 'Starting or loading a campaign must clear stale board motions.');
+
+  const boardJs = readProjectFile('src/play/board.js');
+  assert(boardJs.includes("view.fieldKey = '';") && boardJs.includes("view.buildKey = '';"), 'board.focus() must clear cached movement/build fields on load/reset.');
+  assert(boardJs.includes('paintMinimap(ctx, state, frame, selectedUnit, field, route, buildType ? sites : null, buildType, dawn, selectedBuilding, danger)'), 'paint() must pass danger zone to paintMinimap.');
+  assert(/function paintMinimap[\s\S]*?unit\.type === 'lichBoss'[\s\S]*?isEnemy\(state, 'olundar', unit\.faction\)[\s\S]*?pacts\?\.\[unit\.faction\]/.test(boardJs), 'Minimap must distinguish Vorgath, Olundar, pact allies, neutral living, and hostile living units.');
+  assert(/function paintMinimap[\s\S]*?getMarchWaves\(state\)/.test(boardJs), 'Minimap must display revealed march rally markers.');
+
+  const css = readProjectFile('src/play/play.css');
+  assert(css.indexOf('.card.resume-card') > css.lastIndexOf('.card {'), '.card.resume-card rules must appear after .card rules so gold accent styling is not overridden.');
+
+  const contentJs = readProjectFile('src/content.js');
+  const swAssets = parseServiceWorkerAssets(readProjectFile('sw.js'));
+  for (const match of contentJs.matchAll(/from '\.\.\/(data\/[^']+\.json)'/g)) {
+    assert(swAssets.includes(`./${match[1]}`), `sw.js must precache ./${match[1]} for offline PWA boot.`);
+  }
 });
 
 for (const { name, fn } of checks) {

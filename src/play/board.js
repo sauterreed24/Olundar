@@ -365,6 +365,8 @@ export function createBoard(canvas) {
     view.camY = clamp(y - rows / 2 + 0.5, 0, Math.max(0, MAP_HEIGHT - rows));
     view.cacheKey = '';
     view.dangerKey = '';
+    view.fieldKey = '';
+    view.buildKey = '';
     return layout();
   }
 
@@ -528,7 +530,7 @@ export function createBoard(canvas) {
       ? groundAStepWouldOpen(state, selectedUnit, hover.x, hover.y)
       : [];
     const selectedBuilding = state.buildings.find((building) => building.id === selectedBuildingId) || null;
-    paintMinimap(ctx, state, frame, selectedUnit, field, route, buildType ? sites : null, buildType, dawn, selectedBuilding);
+    paintMinimap(ctx, state, frame, selectedUnit, field, route, buildType ? sites : null, buildType, dawn, selectedBuilding, danger);
     paintWarClock(ctx, state, frame);
     paintBanners(ctx, frame);
     if (governFrame(clock() - started)) resize();
@@ -1251,7 +1253,7 @@ function sharesYield(state, selected, other) {
   return Object.keys(ours).some((key) => (ours[key] || 0) > 0 && (theirs[key] || 0) > 0);
 }
 
-function paintMinimap(ctx, state, frame, selectedUnit, field, route = [], sites = null, buildType = null, dawn = [], selectedBuilding = null) {
+function paintMinimap(ctx, state, frame, selectedUnit, field, route = [], sites = null, buildType = null, dawn = [], selectedBuilding = null, danger = null) {
   const box = minimapBox(ctx.canvas.width, frame);
   const { scale, width, height, x0, y0 } = box;
   ctx.save();
@@ -1293,6 +1295,14 @@ function paintMinimap(ctx, state, frame, selectedUnit, field, route = [], sites 
       }
     }
   }
+  if (danger?.size) {
+    ctx.fillStyle = 'rgba(216, 48, 38, 0.48)';
+    for (const id of danger) {
+      const [x, y] = id.split(',').map(Number);
+      if (!isRevealed(state, x, y)) continue;
+      ctx.fillRect(x0 + x * scale, y0 + y * scale, scale + 0.3, scale + 0.3);
+    }
+  }
   if (!sites?.size && selectedUnit && !selectedUnit.hasActed && selectedUnit.faction === 'olundar') {
     const range = UNIT_TYPES[selectedUnit.type]?.range || 1;
     ctx.fillStyle = '#b42318';
@@ -1322,7 +1332,15 @@ function paintMinimap(ctx, state, frame, selectedUnit, field, route = [], sites 
   for (const building of state.buildings) {
     if (building.type !== 'city' && building.type !== 'portal') continue;
     if (!isRevealed(state, building.x, building.y)) continue;
-    ctx.fillStyle = building.faction === 'dead' ? '#d8ff9a' : '#fff6e0';
+    ctx.fillStyle = building.faction === 'dead'
+      ? '#d8ff9a'
+      : building.faction === 'olundar'
+        ? '#fff6e0'
+        : isEnemy(state, 'olundar', building.faction)
+          ? '#ff6b57'
+          : state.factions.olundar?.pacts?.[building.faction]
+            ? '#79b8e6'
+            : '#d8c29a';
     ctx.fillRect(x0 + building.x * scale - 0.5, y0 + building.y * scale - 0.5, scale + 1.2, scale + 1.2);
   }
   if (selectedBuilding && isRevealed(state, selectedBuilding.x, selectedBuilding.y)) {
@@ -1356,14 +1374,43 @@ function paintMinimap(ctx, state, frame, selectedUnit, field, route = [], sites 
     if (building.turnsLeft <= 0 || building.faction !== 'olundar' || !isRevealed(state, building.x, building.y)) continue;
     ctx.strokeRect(x0 + building.x * scale + scale * 0.16, y0 + building.y * scale + scale * 0.16, Math.max(1.3, scale * 0.68), Math.max(1.3, scale * 0.68));
   }
+  for (const wave of getMarchWaves(state)) {
+    if (!wave.revealed) continue;
+    ctx.strokeStyle = '#ff6b57';
+    ctx.lineWidth = Math.max(1.2, frame.dpr);
+    ctx.beginPath();
+    ctx.arc(x0 + (wave.x + 0.5) * scale, y0 + (wave.y + 0.5) * scale, Math.max(2.6, scale * 0.95), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  const raid = getBarrowRaid(state);
+  if (raid?.revealed) {
+    ctx.strokeStyle = '#b9f27c';
+    ctx.lineWidth = Math.max(1.1, frame.dpr);
+    ctx.beginPath();
+    ctx.arc(x0 + (raid.x + 0.5) * scale, y0 + (raid.y + 0.5) * scale, Math.max(2.4, scale * 0.85), 0, Math.PI * 2);
+    ctx.stroke();
+  }
   for (const unit of state.units) {
     if (!isVisible(state, unit.x, unit.y)) continue;
     const marked = unit.id === selectedUnit?.id;
-    const friendly = unit.faction !== 'dead';
-    ctx.fillStyle = !friendly ? '#9cf38a' : unit.hasActed ? '#8a7040' : '#f0c866';
-    const dot = Math.max(2, scale) + (marked ? 1.4 : 0);
-    ctx.fillRect(x0 + unit.x * scale - (marked ? 0.7 : 0), y0 + unit.y * scale - (marked ? 0.7 : 0), dot, dot);
-    if (marked) {
+    const boss = unit.type === 'lichBoss';
+    ctx.fillStyle = unit.faction === 'dead'
+      ? '#9cf38a'
+      : unit.faction === 'olundar'
+        ? (unit.hasActed ? '#8a7040' : '#f0c866')
+        : isEnemy(state, 'olundar', unit.faction)
+          ? '#ff6b57'
+          : state.factions.olundar?.pacts?.[unit.faction]
+            ? '#79b8e6'
+            : '#d8c29a';
+    const extra = boss ? 1.8 : marked ? 1.4 : 0;
+    const dot = Math.max(2, scale) + extra;
+    ctx.fillRect(x0 + unit.x * scale - extra / 2, y0 + unit.y * scale - extra / 2, dot, dot);
+    if (boss) {
+      ctx.strokeStyle = '#d83026';
+      ctx.lineWidth = Math.max(1.2, frame.dpr);
+      ctx.strokeRect(x0 + unit.x * scale - extra / 2 - 0.8, y0 + unit.y * scale - extra / 2 - 0.8, dot + 1.6, dot + 1.6);
+    } else if (marked) {
       ctx.strokeStyle = '#fff6d8';
       ctx.lineWidth = Math.max(1, frame.dpr);
       ctx.strokeRect(x0 + unit.x * scale - 1.2, y0 + unit.y * scale - 1.2, dot + 1.6, dot + 1.6);

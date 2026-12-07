@@ -402,6 +402,35 @@ button.primary, button.armed {
   gap: 0.4rem;
 }
 
+.slot-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0.3rem;
+  align-items: stretch;
+}
+
+.slot-row.auto-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.field-group {
+  display: grid;
+  gap: 0.16rem;
+}
+
+.slot-row .slot-tool {
+  min-width: 2.1rem;
+  padding: 0.42rem 0.5rem;
+  text-align: center;
+  font-family: var(--sans);
+  font-weight: 700;
+}
+
+.slot-row .slot-del:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
 .choice-row {
   display: grid;
   gap: 0.18rem;
@@ -418,6 +447,49 @@ button.primary, button.armed {
 }
 
 .choice-hint.bad { color: var(--danger); }
+
+.goal-list {
+  list-style: none;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.36rem;
+}
+
+.goal-list li {
+  display: grid;
+  grid-template-columns: 1.1rem minmax(0, 1fr);
+  gap: 0.35rem;
+  align-items: start;
+  font-size: 0.86rem;
+  line-height: 1.32;
+}
+
+.goal-mark {
+  font-family: var(--sans);
+  font-weight: 700;
+  color: var(--muted);
+  text-align: center;
+}
+
+.goal-list li.done .goal-mark { color: #2f6c2e; }
+.goal-list li.done .goal-title { color: var(--muted); text-decoration: line-through; }
+
+.goal-detail {
+  display: block;
+  font-family: var(--sans);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.dialog-brief {
+  margin: 0.16rem 0 0;
+  font-family: var(--sans);
+  font-size: 0.76rem;
+  line-height: 1.32;
+  font-weight: 400;
+  color: var(--muted);
+}
 
 .card {
   background: linear-gradient(180deg, rgba(255, 252, 246, 0.96), rgba(244, 232, 208, 0.96));
@@ -902,6 +974,15 @@ button.primary, button.armed {
 .card.ending .record { margin: 0.4rem 0; color: var(--ink, inherit); }
 .card.ending.good h2 { color: #2f5a1e; }
 .card.ending.danger h2 { color: var(--danger); }
+
+.card.resume-card {
+  border-color: rgba(165, 107, 40, 0.55);
+  box-shadow: inset 3px 0 0 #c78620, 0 8px 18px rgba(60, 32, 12, 0.08);
+  padding: 0.6rem 0.72rem;
+  margin-bottom: 0.55rem;
+}
+
+.card.resume-card p { margin: 0 0 0.45rem; font-size: 0.88rem; }
 
 .trial-pill {
   margin: 0 0 0.5rem;

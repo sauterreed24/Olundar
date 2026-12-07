@@ -43,6 +43,7 @@ import {
   COFFER_ORDERS,
   canIssueSunEdict,
   getCofferOrderStatus,
+  getObjectiveProgress,
   getSunEdictStatus,
   getWarCouncil,
   getCampaignRecap,
@@ -58,13 +59,15 @@ import {
   canStillMove
 } from '../rules.js';
 import { fallCause, formatRecordSummary, noteCampaignEnd, parseRecords, recordsFor, recordsStorageKey, victoryCause } from '../records.js';
-import { TRIALS, TRIAL_SAVE_SLOTS_KEY, activeTrials, isTrialGame, parseTrialIds, trialLabel, trialsFromSearch } from '../trials.js';
-import { createSaveSlot, defaultSaveSlotName, parseSaveSlots, serializeSaveSlots, upsertSaveSlot } from '../saveSlots.js';
+import { TRIALS, TRIAL_AUTOSAVE_KEY, TRIAL_SAVE_SLOTS_KEY, activeTrials, isTrialGame, parseTrialIds, trialLabel, trialsFromSearch } from '../trials.js';
+import { createSaveSlot, defaultSaveSlotName, parseSaveSlots, removeSaveSlot, serializeSaveSlots, upsertSaveSlot } from '../saveSlots.js';
+import { importSaveSnapshot } from '../saveTransfer.js';
 import { initAudioPreference, audioCueForCommand, playAudioCue, toggleAudio, audioIsEnabled, updateAmbientTileSound, updateDynamicMusic } from '../audio.js';
 import { BUILDING_SPRITE_ORDER, approachFor, coverClause, createBoard, dawnStepFor, groundAStepWouldOpen, holdingLine, hostsReaching, hoverSummary, loadUnitSprites, musterGround, musterOnTile, plannedYieldLabel, reachersFor, stoodBeside, traceMovePath, UNIT_SPRITE_ORDER, visibleMarchAnchor, visibleThreats, warClock } from './board.js';
 
 const SAVE_KEY = 'olundar.deadwalker.prototype.save';
 const SAVE_SLOTS_KEY = 'olundar.deadwalker.prototype.saveSlots';
+const AUTOSAVE_KEY = 'olundar.deadwalker.autosave';
 const BUILD_ORDER = ['farm', 'lumberCamp', 'mine', 'road', 'watchtower', 'wall', 'rallyBanner', 'barracks', 'archeryYard', 'stable', 'workshop', 'shrine', 'outpost'];
 const RESOURCE_ICONS = {
   food: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14V6M8 8c2.2-1.6 3.2-3.6 2.4-6-2.2.8-3.4 2.8-2.4 6M8 9C6 7.2 4.2 6.2 3 3c.2 3 2.2 4.8 5 6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
@@ -86,6 +89,10 @@ const board = createBoard(canvas);
 
 const initialTrials = typeof window !== 'undefined' ? trialsFromSearch(window.location.search) : [];
 let state = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'Olundar-Founding', trials: initialTrials });
+let resumePrompt = initialTrials.length ? null : (() => {
+  const auto = readAutosave(false);
+  return auto && auto.status === 'playing' && auto.turn > 1 ? auto : null;
+})();
 let hover = null;
 let armedStrike = null;
 let touchInspect = false;
@@ -95,6 +102,8 @@ let endArmed = false;
 let tab = 'field';
 let logFilter = 'all';
 let pointer = null;
+const activePointers = new Map();
+let pinch = null;
 let ledgerPulse = new Set();
 let freshCompany = new Set();
 
@@ -128,9 +137,26 @@ function boot() {
   };
   requestAnimationFrame(fit);
   window.addEventListener('resize', fit);
+  const resetTouchState = () => {
+    activePointers.clear();
+    pinch = null;
+    pointer = null;
+  };
+  window.addEventListener('blur', resetTouchState);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) resetTouchState();
+  });
+  window.addEventListener('pointerup', (event) => {
+    if (event.target !== canvas) onPointerCancel(event);
+  });
+  window.addEventListener('pointercancel', (event) => {
+    if (event.target !== canvas) onPointerCancel(event);
+  });
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerup', onPointerUp);
+  canvas.addEventListener('pointercancel', onPointerCancel);
+  canvas.addEventListener('lostpointercapture', onPointerCancel);
   canvas.addEventListener('pointerleave', () => {
     if (!armedStrike && !touchInspect) hover = null;
     paint();
@@ -263,6 +289,20 @@ function diplomacyBadge() {
   return ready ? '<span class="tab-dot" title="Accord or promise available"></span>' : '';
 }
 
+function resumeBanner() {
+  if (!resumePrompt || state.turn > 1) return '';
+  const turn = escapeHtml(String(resumePrompt.turn));
+  return `
+    <section class="card resume-card">
+      <p><b>Campaign in progress:</b> ${escapeHtml(resumePrompt.name)} · turn ${turn}</p>
+      <div class="demand-actions">
+        <button type="button" class="primary" data-cmd="resume-autosave">Resume turn ${turn}</button>
+        <button type="button" data-cmd="dismiss-resume">Dismiss</button>
+      </div>
+    </section>
+  `;
+}
+
 function renderDock() {
   const glanceText = orderGlance();
   const clock = warClock(state);
@@ -276,6 +316,7 @@ function renderDock() {
       ${tabButton('log', 'Log')}
     </div>
     ${trialText ? `<p class="note trial-pill"><b>Trial:</b> ${escapeHtml(trialText)} · separate saves &amp; records</p>` : ''}
+    ${onField ? resumeBanner() : ''}
     ${onField ? `<p id="glance" class="glance">${escapeHtml(glanceText)}</p>` : ''}
     ${onField ? companyRoster() : ''}
     ${onField ? `<p class="aim"><b>${escapeHtml(clock.title)}</b> ${escapeHtml(clock.detail)}</p>` : ''}
@@ -664,7 +705,11 @@ function endingCard() {
       ${record ? `<p class="record"><strong>${escapeHtml(record)}</strong></p>` : ''}
       <p class="muted">${done}/${recap.milestones.length} campaign goals met · ${recap.stats.map((item) => `${escapeHtml(item.label)} ${escapeHtml(item.value)}`).slice(1).join(' · ')}</p>
       ${next.length ? `<p class="note">Next time: ${next.map(escapeHtml).join(' ')}</p>` : ''}
-      <p>Start a new campaign or load a saved one.</p>
+      <div class="demand-actions">
+        <button type="button" class="primary" data-cmd="play-again">Play again</button>
+        <button type="button" data-cmd="open-new">New campaign</button>
+        <button type="button" data-cmd="open-load">Load</button>
+      </div>
     </section>`;
 }
 
@@ -938,6 +983,40 @@ function councilTab() {
       </div>
     </section>` : ''}
     ${missions.visible ? missionCard(missions) : ''}
+    ${campaignGoalsCard()}
+  `;
+}
+
+function campaignGoalsCard() {
+  const progress = getObjectiveProgress(state);
+  const labels = state.objectives || [];
+  const victoryConditions = state.campaign?.victoryConditions || [];
+  const hasScenarioPortal = victoryConditions.some((condition) => condition.type === 'portal');
+  const items = progress
+    .map((item, index) => ({
+      item,
+      index,
+      label: labels[index] || victoryConditions[index - 5]?.label || item.detail
+    }))
+    .filter(({ index }) => !(hasScenarioPortal && index === 4));
+  const doneCount = items.filter(({ item }) => item.done).length;
+  const rows = items.map(({ item, label }) => {
+    const detail = item.detail && item.detail !== label ? item.detail : '';
+    return `
+      <li class="${item.done ? 'done' : ''}">
+        <span class="goal-mark" aria-hidden="true">${item.done ? '✓' : '○'}</span>
+        <span>
+          <span class="goal-title">${escapeHtml(label)}</span>
+          ${detail ? `<small class="goal-detail">${escapeHtml(detail)}</small>` : ''}
+        </span>
+      </li>
+    `;
+  }).join('');
+  return `
+    <section class="card" id="campaignGoals">
+      <h2>Campaign goals <small class="muted">(${doneCount}/${items.length})</small></h2>
+      <ul class="goal-list">${rows}</ul>
+    </section>
   `;
 }
 
@@ -1096,6 +1175,39 @@ function onDockClick(event) {
     renderDock();
     return;
   }
+  if (cmd === 'resume-autosave') {
+    const auto = resumePrompt || readAutosave(false);
+    resumePrompt = null;
+    if (!auto?.data || !loadSavedSnapshot(auto.data, `Autosave · ${auto.name}`)) {
+      clearAutosave(false);
+      renderDock();
+    }
+    return;
+  }
+  if (cmd === 'dismiss-resume') {
+    resumePrompt = null;
+    renderDock();
+    return;
+  }
+  if (cmd === 'play-again') {
+    const scenario = SCENARIOS[state.campaign?.scenarioId] || SCENARIOS.founding;
+    const difficultyId = state.campaign?.difficultyId || scenario.difficultyId || 'standard';
+    startNewCampaign({
+      scenarioId: scenario.id,
+      difficultyId,
+      seed: campaignSeedFor(scenario, scenario.challenge ? 'scenario' : 'fresh', ''),
+      trials: activeTrials(state)
+    });
+    return;
+  }
+  if (cmd === 'open-new') {
+    openNewGame();
+    return;
+  }
+  if (cmd === 'open-load') {
+    openLoad();
+    return;
+  }
   if (cmd === 'fortify') fortifySelected();
   else if (cmd === 'step-up') stepUp();
   else if (cmd === 'dawn') openDawn();
@@ -1130,7 +1242,26 @@ function capturePointer(id) {
   }
 }
 
+function pinchDistance(pointers) {
+  const list = [...pointers.values()];
+  if (list.length < 2) return 0;
+  return Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y);
+}
+
 function onPointerDown(event) {
+  if (event.pointerType === 'touch') {
+    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    capturePointer(event.pointerId);
+    if (activePointers.size >= 2) {
+      pinch = { distance: Math.max(1, pinchDistance(activePointers)), active: true };
+      pointer = null;
+      return;
+    }
+    if (pinch?.active) {
+      pointer = null;
+      return;
+    }
+  }
   const mapTile = board.minimapAt(event.clientX, event.clientY);
   if (mapTile) {
     pointer = { minimap: true, id: event.pointerId, moved: true };
@@ -1155,6 +1286,25 @@ function clearArmedStrike() {
 }
 
 function onPointerMove(event) {
+  if (event.pointerType === 'touch' && activePointers.has(event.pointerId)) {
+    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pinch?.active) {
+      if (activePointers.size >= 2) {
+        const nextDist = pinchDistance(activePointers);
+        const ratio = nextDist / Math.max(1, pinch.distance);
+        if (Math.abs(ratio - 1) >= 0.04) {
+          const delta = Math.max(-0.25, Math.min(0.25, (ratio - 1) * 0.85));
+          if (board.zoomBy(delta)) {
+            pinch.distance = Math.max(1, nextDist);
+            paint();
+          } else if ((delta > 0 && ratio > 1.15) || (delta < 0 && ratio < 0.85)) {
+            pinch.distance = Math.max(1, nextDist);
+          }
+        }
+      }
+      return;
+    }
+  }
   if (pointer?.minimap && pointer.id === event.pointerId) {
     const mapTile = board.minimapAt(event.clientX, event.clientY);
     if (mapTile) {
@@ -1186,6 +1336,16 @@ function onPointerMove(event) {
 }
 
 function onPointerUp(event) {
+  if (event.pointerType === 'touch') {
+    activePointers.delete(event.pointerId);
+    if (pinch?.active) {
+      if (activePointers.size === 0) pinch = null;
+      else if (activePointers.size >= 2) pinch.distance = Math.max(1, pinchDistance(activePointers));
+      pointer = null;
+      return;
+    }
+  }
+  if (pointer && pointer.id !== event.pointerId) return;
   if (pointer?.minimap) {
     pointer = null;
     return;
@@ -1197,6 +1357,13 @@ function onPointerUp(event) {
   const tile = board.tileAtPoint(event.clientX, event.clientY);
   pointer = null;
   if (tile) actOnTile(tile, event.pointerType || 'mouse');
+}
+
+function onPointerCancel(event) {
+  activePointers.delete(event.pointerId);
+  if (activePointers.size === 0) pinch = null;
+  else if (pinch?.active && activePointers.size >= 2) pinch.distance = Math.max(1, pinchDistance(activePointers));
+  if (pointer?.id === event.pointerId || activePointers.size > 0) pointer = null;
 }
 
 function armOrAttack(selected, target, targetType, tile, pointerType) {
@@ -1354,10 +1521,12 @@ function run(command, options = {}) {
   }
   if (nextUnit) text = `${text} ${nextUnit.name} is next.`;
   if (command.type === 'move' && result?.strikeReady) text = `${text} A foe is in reach: strike now, or fortify.`;
+  if (result?.ok !== false) resumePrompt = null;
   notice(text, result?.ok === false || result?.outcome?.tone === 'danger' ? 'bad' : 'good');
   const focus = state.units.find((unit) => unit.id === state.selectedUnitId) || state.buildings.find((building) => building.id === state.selectedBuildingId);
   if (focus) board.ensureVisible(focus.x, focus.y);
   if (state.status !== 'playing') tab = 'field';
+  if (state.status !== 'playing') clearAutosave(isTrialGame(state));
   paint();
   renderChrome();
   return result;
@@ -1744,7 +1913,13 @@ function requestEndTurn() {
       if (city) board.glideTo(city.x, city.y);
     }
   }
-  if (state.status !== 'playing') tab = 'field';
+  resumePrompt = null;
+  if (state.status !== 'playing') {
+    tab = 'field';
+    clearAutosave(isTrialGame(state));
+  } else {
+    writeAutosave(state);
+  }
   renderChrome();
   ledgerPulse = new Set();
   freshCompany = new Set();
@@ -1844,7 +2019,16 @@ function undoLastOrder(redo = false) {
   buildType = null;
   endArmed = false;
   board.clearMotion();
+  const prevStatus = state.status;
   const result = redo ? getCommandHistory().redo(state) : getCommandHistory().undo(state);
+  if (result.ok) {
+    if (state.status !== 'playing') {
+      tab = 'field';
+      clearAutosave(isTrialGame(state));
+    } else if (prevStatus !== 'playing' && state.turn > 1) {
+      writeAutosave(state);
+    }
+  }
   notice(result.reason, result.ok ? 'good' : 'info');
   renderChrome();
   paint();
@@ -1908,6 +2092,32 @@ function onKey(event) {
   }
 }
 
+function readStorage(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key, value) {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function removeStorage(key) {
+  try {
+    localStorage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function trialSaveSlotName(current) {
   const diff = current.campaign?.difficultyName || 'Standard';
   const label = trialLabel(current);
@@ -1920,51 +2130,245 @@ function trialSaveSlotName(current) {
 function saveGame() {
   const serialized = serializeState(state);
   if (isTrialGame(state)) {
-    const slots = parseSaveSlots(localStorage.getItem(TRIAL_SAVE_SLOTS_KEY));
+    const slots = parseSaveSlots(readStorage(TRIAL_SAVE_SLOTS_KEY));
     const slot = createSaveSlot(state, serialized, { name: trialSaveSlotName(state) });
-    localStorage.setItem(TRIAL_SAVE_SLOTS_KEY, serializeSaveSlots(upsertSaveSlot(slots, slot)));
+    if (!writeStorage(TRIAL_SAVE_SLOTS_KEY, serializeSaveSlots(upsertSaveSlot(slots, slot)))) {
+      playAudioCue('error');
+      notice('Could not save (browser storage full or blocked). Delete an old save in Load.', 'bad');
+      return;
+    }
     playAudioCue('save');
     notice(`Saved trial: ${slot.name}.`, 'good');
     return;
   }
-  const slots = parseSaveSlots(localStorage.getItem(SAVE_SLOTS_KEY));
+  const slots = parseSaveSlots(readStorage(SAVE_SLOTS_KEY));
   const slot = createSaveSlot(state, serialized, { name: defaultSaveSlotName(state) });
-  localStorage.setItem(SAVE_SLOTS_KEY, serializeSaveSlots(upsertSaveSlot(slots, slot)));
-  localStorage.setItem(SAVE_KEY, serialized);
+  if (!writeStorage(SAVE_SLOTS_KEY, serializeSaveSlots(upsertSaveSlot(slots, slot)))) {
+    playAudioCue('error');
+    notice('Could not save (browser storage full or blocked). Delete an old save in Load.', 'bad');
+    return;
+  }
+  writeStorage(SAVE_KEY, serialized);
   playAudioCue('save');
   notice(`Saved ${slot.name}.`, 'good');
 }
 
-function openLoad() {
+function readAutosave(isTrial = false) {
+  try {
+    const raw = readStorage(isTrial ? TRIAL_AUTOSAVE_KEY : AUTOSAVE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.data !== 'string' || !parsed.data) return null;
+    return {
+      ...parsed,
+      name: String(parsed.name || (isTrial ? 'Trial campaign' : 'Saved campaign')),
+      turn: Math.max(1, Math.floor(Number(parsed.turn) || 1)),
+      status: String(parsed.status || 'playing'),
+      data: parsed.data
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeAutosave(current) {
+  const trial = isTrialGame(current);
+  const serialized = serializeState(current);
+  const slot = createSaveSlot(current, serialized, {
+    id: trial ? 'trial-autosave' : 'autosave',
+    name: trial ? trialSaveSlotName(current) : defaultSaveSlotName(current)
+  });
+  writeStorage(trial ? TRIAL_AUTOSAVE_KEY : AUTOSAVE_KEY, JSON.stringify(slot));
+}
+
+function clearAutosave(isTrial = false) {
+  removeStorage(isTrial ? TRIAL_AUTOSAVE_KEY : AUTOSAVE_KEY);
+}
+
+function exportSlotFile(slot) {
+  try {
+    const rawSlug = String(slot.name || 'save').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'save';
+    const slug = rawSlug.slice(0, 26).replace(/-+$/, '') || 'save';
+    const turn = Math.max(1, Math.floor(Number(slot.turn) || 1));
+    const filename = `olundar-${slug}-t${turn}.json`;
+    const blob = new Blob([slot.data], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return filename;
+  } catch {
+    return '';
+  }
+}
+
+function loadSavedSnapshot(rawData, label) {
+  try {
+    state = deserializeState(rawData);
+  } catch {
+    notice('Could not load that save.', 'bad');
+    return false;
+  }
+  endingMemo = { id: '', result: null };
+  // Undo must not reach back into the campaign that was open before the load.
+  getCommandHistory().clear();
+  activePointers.clear();
+  pinch = null;
+  pointer = null;
+  modal.hidden = true;
+  tab = 'field';
+  logFilter = 'all';
+  resumePrompt = null;
+  clearArmedStrike();
+  buildType = null;
+  endArmed = false;
+  board.clearMotion();
+  const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
+  board.focus(city?.x ?? 7, city?.y ?? 16);
+  playAudioCue('load');
+  notice(`Loaded ${label}.`, 'good');
+  renderChrome();
+  paint();
+  return true;
+}
+
+function renderSlotRow(slot, isTrial) {
+  const loadAttr = isTrial ? 'data-trial-slot' : 'data-slot';
+  const exportAttr = isTrial ? 'data-export-trial' : 'data-export-slot';
+  const delAttr = isTrial ? 'data-delete-trial' : 'data-delete-slot';
+  const id = escapeHtml(slot.id);
+  const turn = escapeHtml(String(slot.turn));
+  return `
+    <div class="slot-row">
+      <button type="button" ${loadAttr}="${id}">${escapeHtml(slot.name)} · turn ${turn}</button>
+      <button type="button" class="slot-tool" ${exportAttr}="${id}" title="Export save file" aria-label="Export ${escapeHtml(slot.name)}">↓</button>
+      <button type="button" class="slot-tool slot-del" ${delAttr}="${id}" title="Delete save" aria-label="Delete ${escapeHtml(slot.name)}">×</button>
+    </div>
+  `;
+}
+
+function renderAutosaveRow(auto, isTrial) {
+  const kind = isTrial ? 'trial' : 'normal';
+  const prefix = isTrial ? 'Trial autosave' : 'Autosave';
+  const cls = isTrial ? '' : ' class="primary"';
+  const turn = escapeHtml(String(auto.turn));
+  return `
+    <div class="slot-row auto-row">
+      <button type="button"${cls} data-autosave="${kind}">${prefix} · ${escapeHtml(auto.name)} · turn ${turn}</button>
+      <button type="button" class="slot-tool slot-del" data-delete-autosave="${kind}" title="Clear ${prefix.toLowerCase()}" aria-label="Clear ${prefix.toLowerCase()}">×</button>
+    </div>
+  `;
+}
+
+function openLoad(statusMessage = '', statusTone = '') {
   dismissNotice();
-  const slots = parseSaveSlots(localStorage.getItem(SAVE_SLOTS_KEY));
-  const trialSlots = parseSaveSlots(localStorage.getItem(TRIAL_SAVE_SLOTS_KEY));
+  activePointers.clear();
+  pinch = null;
+  pointer = null;
+  const message = typeof statusMessage === 'string' ? statusMessage : '';
+  const auto = readAutosave(false);
+  const trialAuto = readAutosave(true);
+  const slots = parseSaveSlots(readStorage(SAVE_SLOTS_KEY));
+  const trialSlots = parseSaveSlots(readStorage(TRIAL_SAVE_SLOTS_KEY));
   modal.hidden = false;
   modal.innerHTML = `
-    <form class="dialog">
+    <form class="dialog" id="loadDialog">
       <h2>Load</h2>
+      ${message ? `<p class="note${statusTone === 'bad' ? ' danger' : ''}">${escapeHtml(message)}</p>` : ''}
       <div class="actions">
-        ${slots.map((slot) => `<button type="button" data-slot="${escapeHtml(slot.id)}">${escapeHtml(slot.name)} · turn ${slot.turn}</button>`).join('') || '<p>No saved campaigns.</p>'}
-        ${trialSlots.length ? `<p class="muted">Trial saves (kept apart from normal progress)</p>${trialSlots.map((slot) => `<button type="button" data-trial-slot="${escapeHtml(slot.id)}">${escapeHtml(slot.name)} · turn ${slot.turn}</button>`).join('')}` : ''}
-        <button type="button" data-close="1">Close</button>
+        ${auto ? renderAutosaveRow(auto, false) : ''}
+        ${slots.map((slot) => renderSlotRow(slot, false)).join('') || (auto ? '' : '<p>No saved campaigns.</p>')}
+        ${(trialAuto || trialSlots.length) ? `<p class="muted">Trial saves (kept apart from normal progress)</p>` : ''}
+        ${trialAuto ? renderAutosaveRow(trialAuto, true) : ''}
+        ${trialSlots.map((slot) => renderSlotRow(slot, true)).join('')}
+        <div class="demand-actions">
+          <button type="button" id="importSaveBtn">Import save (.json)</button>
+          <button type="button" data-close="1">Close</button>
+        </div>
+        <input type="file" id="importSaveInput" accept=".json,application/json" hidden />
       </div>
     </form>
   `;
+  const importBtn = modal.querySelector('#importSaveBtn');
+  const importInput = modal.querySelector('#importSaveInput');
+  importBtn?.addEventListener('click', () => importInput?.click());
+  importInput?.addEventListener('change', async () => {
+    const file = importInput.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const imported = importSaveSnapshot(text, { fileName: file.name });
+      const trial = isTrialGame(imported.state);
+      const storeKey = trial ? TRIAL_SAVE_SLOTS_KEY : SAVE_SLOTS_KEY;
+      const existing = parseSaveSlots(readStorage(storeKey));
+      if (!writeStorage(storeKey, serializeSaveSlots(upsertSaveSlot(existing, imported.slot)))) {
+        playAudioCue('error');
+        openLoad('Could not store imported save (browser storage full or blocked). Delete an old save first.', 'bad');
+        return;
+      }
+      playAudioCue('save');
+      openLoad(`Imported ${imported.slot.name} (turn ${imported.slot.turn}). Tap it below to load.`);
+    } catch (error) {
+      playAudioCue('error');
+      openLoad(error?.message || 'Could not import that save file.', 'bad');
+    }
+  });
+}
+
+function startNewCampaign({ scenarioId, difficultyId, seed, trials }) {
+  endingMemo = { id: '', result: null };
+  state = createGame({
+    scenarioId,
+    difficultyId,
+    seed,
+    trials: parseTrialIds(trials)
+  });
+  activePointers.clear();
+  pinch = null;
+  pointer = null;
+  tab = 'field';
+  logFilter = 'all';
+  resumePrompt = null;
+  buildType = null;
+  clearArmedStrike();
+  endArmed = false;
+  modal.hidden = true;
+  getCommandHistory().clear();
+  board.clearMotion();
+  const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
+  board.focus(city?.x ?? 7, city?.y ?? 16);
+  const trialNote = trialLabel(state) ? ` [Trial: ${trialLabel(state)}]` : '';
+  notice(`${state.campaign.scenarioName} begun on map ${state.seed}.${trialNote}`, 'good');
+  renderChrome();
+  paint();
 }
 
 function openNewGame() {
   dismissNotice();
+  activePointers.clear();
+  pinch = null;
+  pointer = null;
   const defaultTrials = new Set(initialTrials);
   modal.hidden = false;
   modal.innerHTML = `
     <form class="dialog" id="newGame">
       <h2>New campaign</h2>
-      <label>Scenario
-        <select name="scenario">${Object.values(SCENARIOS).map((item) => `<option value="${item.id}">${escapeHtml(item.name)}</option>`).join('')}</select>
-      </label>
-      <label>Difficulty
-        <select name="difficulty">${Object.values(DIFFICULTY_PRESETS).map((item) => `<option value="${item.id}" ${item.id === 'standard' ? 'selected' : ''}>${escapeHtml(item.name)}</option>`).join('')}</select>
-      </label>
+      <div class="field-group">
+        <label>Scenario
+          <select name="scenario" aria-describedby="scenarioBrief">${Object.values(SCENARIOS).map((item) => `<option value="${item.id}">${escapeHtml(item.name)}</option>`).join('')}</select>
+        </label>
+        <p id="scenarioBrief" class="dialog-brief"></p>
+      </div>
+      <div class="field-group">
+        <label>Difficulty
+          <select name="difficulty" aria-describedby="difficultyBrief">${Object.values(DIFFICULTY_PRESETS).map((item) => `<option value="${item.id}" ${item.id === 'standard' ? 'selected' : ''}>${escapeHtml(item.name)}</option>`).join('')}</select>
+        </label>
+        <p id="difficultyBrief" class="dialog-brief"></p>
+      </div>
       <label>Map
         <select name="map">
           <option value="scenario">The scenario's own map</option>
@@ -1993,42 +2397,58 @@ function openNewGame() {
   // A procedural scenario is meant to be new each time, so it starts on a fresh map.
   const form = modal.querySelector('#newGame');
   const recordEl = form.querySelector('#newRecord');
-  const syncRecord = () => {
+  const scenarioBrief = form.querySelector('#scenarioBrief');
+  const difficultyBrief = form.querySelector('#difficultyBrief');
+  const applyScenarioLocks = (picked) => {
+    const locked = Boolean(picked?.challenge);
+    form.elements.difficulty.disabled = locked;
+    form.elements.map.disabled = locked;
+    form.elements.seed.disabled = locked;
+    if (locked) {
+      form.elements.difficulty.value = picked.difficultyId || 'legion';
+      form.elements.map.value = 'scenario';
+      form.elements.seed.value = '';
+    }
+  };
+  const syncMeta = () => {
     const data = new FormData(form);
-    if (recordEl) recordEl.textContent = standingRecordText(data.get('scenario') || 'founding', data.get('difficulty') || 'standard', data.getAll('trial'));
+    const scenarioId = form.elements.scenario.value || 'founding';
+    const picked = SCENARIOS[scenarioId] || SCENARIOS.founding;
+    const difficultyId = picked.challenge ? (picked.difficultyId || 'legion') : (form.elements.difficulty.value || 'standard');
+    if (scenarioBrief) scenarioBrief.textContent = picked.text || '';
+    if (difficultyBrief) {
+      const diffText = DIFFICULTY_PRESETS[difficultyId]?.text || '';
+      difficultyBrief.textContent = picked.challenge ? `${diffText} (Locked for the weekly challenge.)` : diffText;
+    }
+    if (recordEl) recordEl.textContent = standingRecordText(scenarioId, difficultyId, data.getAll('trial'));
   };
   form.elements.scenario.addEventListener('change', () => {
     const picked = SCENARIOS[form.elements.scenario.value];
     form.elements.map.value = picked?.procedural && !picked.challenge ? 'fresh' : 'scenario';
-    syncRecord();
+    if (picked?.difficultyId && DIFFICULTY_PRESETS[picked.difficultyId]) {
+      form.elements.difficulty.value = picked.difficultyId;
+    }
+    applyScenarioLocks(picked);
+    syncMeta();
   });
-  form.addEventListener('change', syncRecord);
-  syncRecord();
+  form.addEventListener('change', syncMeta);
+  applyScenarioLocks(SCENARIOS[form.elements.scenario.value]);
+  syncMeta();
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const data = new FormData(event.target);
-    const scenario = SCENARIOS[data.get('scenario')] || SCENARIOS.founding;
-    const trials = parseTrialIds(data.getAll('trial'));
-    endingMemo = { id: '', result: null };
-    state = createGame({
+    const scenario = SCENARIOS[form.elements.scenario.value] || SCENARIOS.founding;
+    const difficultyId = scenario.challenge
+      ? (scenario.difficultyId || 'legion')
+      : (form.elements.difficulty.value || scenario.difficultyId || 'standard');
+    const mapChoice = scenario.challenge ? 'scenario' : form.elements.map.value;
+    const typedSeed = scenario.challenge ? '' : form.elements.seed.value;
+    startNewCampaign({
       scenarioId: scenario.id,
-      difficultyId: data.get('difficulty') || scenario.difficultyId || 'standard',
-      seed: campaignSeedFor(scenario, data.get('map'), data.get('seed')),
-      trials
+      difficultyId,
+      seed: campaignSeedFor(scenario, mapChoice, typedSeed),
+      trials: data.getAll('trial')
     });
-    tab = 'field';
-    logFilter = 'all';
-    buildType = null;
-    clearArmedStrike();
-    endArmed = false;
-    modal.hidden = true;
-    getCommandHistory().clear();
-    const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
-    board.focus(city?.x ?? 7, city?.y ?? 16);
-    const trialNote = trialLabel(state) ? ` [Trial: ${trialLabel(state)}]` : '';
-    notice(`${state.campaign.scenarioName} begun on map ${state.seed}.${trialNote}`, 'good');
-    renderChrome();
-    paint();
   });
 }
 
@@ -2043,33 +2463,75 @@ function campaignSeedFor(scenario, mapChoice, typed) {
 }
 
 function onModalClick(event) {
-  if (event.target.dataset.close || event.target === modal) {
+  if (event.target === modal) {
     modal.hidden = true;
     return;
   }
-  const trialSlotId = event.target.dataset?.trialSlot;
-  const slotId = event.target.dataset?.slot;
+  const button = event.target.closest?.('button');
+  if (!button) return;
+  if (button.dataset.close) {
+    modal.hidden = true;
+    return;
+  }
+  const deleteAutoKind = button.dataset.deleteAutosave;
+  if (deleteAutoKind === 'normal' || deleteAutoKind === 'trial') {
+    const isTrial = deleteAutoKind === 'trial';
+    clearAutosave(isTrial);
+    if (!isTrial) resumePrompt = null;
+    playAudioCue('select');
+    openLoad(`Cleared ${isTrial ? 'trial autosave' : 'autosave'}.`);
+    renderDock();
+    return;
+  }
+  const autosaveKind = button.dataset.autosave;
+  if (autosaveKind === 'normal' || autosaveKind === 'trial') {
+    const isTrial = autosaveKind === 'trial';
+    const auto = readAutosave(isTrial);
+    if (!auto?.data || !loadSavedSnapshot(auto.data, `${isTrial ? 'Trial autosave' : 'Autosave'} · ${auto.name}`)) {
+      clearAutosave(isTrial);
+      if (!isTrial) resumePrompt = null;
+      playAudioCue('error');
+      openLoad('Could not load that autosave; it was cleared.', 'bad');
+      renderDock();
+    }
+    return;
+  }
+  const exportTrialId = button.dataset.exportTrial;
+  const exportSlotId = button.dataset.exportSlot;
+  if (exportTrialId || exportSlotId) {
+    const storeKey = exportTrialId ? TRIAL_SAVE_SLOTS_KEY : SAVE_SLOTS_KEY;
+    const slot = parseSaveSlots(readStorage(storeKey)).find((item) => item.id === (exportTrialId || exportSlotId));
+    if (slot) {
+      const filename = exportSlotFile(slot);
+      openLoad(filename ? `Exported ${filename}.` : 'Export failed.', filename ? '' : 'bad');
+    }
+    return;
+  }
+  const deleteTrialId = button.dataset.deleteTrial;
+  const deleteSlotId = button.dataset.deleteSlot;
+  if (deleteTrialId || deleteSlotId) {
+    const storeKey = deleteTrialId ? TRIAL_SAVE_SLOTS_KEY : SAVE_SLOTS_KEY;
+    const targetId = deleteTrialId || deleteSlotId;
+    const slots = parseSaveSlots(readStorage(storeKey));
+    const victim = slots.find((item) => item.id === targetId);
+    if (!victim) return;
+    if (!writeStorage(storeKey, serializeSaveSlots(removeSaveSlot(slots, targetId)))) {
+      playAudioCue('error');
+      openLoad('Could not update saved slots (browser storage blocked).', 'bad');
+      return;
+    }
+    playAudioCue('select');
+    openLoad(`Deleted ${victim.name}.`);
+    return;
+  }
+  const trialSlotId = button.dataset.trialSlot;
+  const slotId = button.dataset.slot;
   if (!slotId && !trialSlotId) return;
   const storeKey = trialSlotId ? TRIAL_SAVE_SLOTS_KEY : SAVE_SLOTS_KEY;
   const targetId = trialSlotId || slotId;
-  const slot = parseSaveSlots(localStorage.getItem(storeKey)).find((item) => item.id === targetId);
+  const slot = parseSaveSlots(readStorage(storeKey)).find((item) => item.id === targetId);
   if (!slot) return;
-  state = deserializeState(slot.data);
-  endingMemo = { id: '', result: null };
-  // Undo must not reach back into the campaign that was open before the load.
-  getCommandHistory().clear();
-  modal.hidden = true;
-  tab = 'field';
-  logFilter = 'all';
-  clearArmedStrike();
-  buildType = null;
-  endArmed = false;
-  const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
-  board.focus(city?.x ?? 7, city?.y ?? 16);
-  playAudioCue('load');
-  notice(`Loaded ${slot.name}.`, 'good');
-  renderChrome();
-  paint();
+  loadSavedSnapshot(slot.data, slot.name);
 }
 
 function dismissNotice() {
