@@ -402,20 +402,20 @@ button.primary, button.armed {
   gap: 0.4rem;
 }
 
-.resume-card {
-  border-color: rgba(165, 107, 40, 0.55);
-  box-shadow: inset 3px 0 0 #c78620, 0 8px 18px rgba(60, 32, 12, 0.08);
-  padding: 0.6rem 0.72rem;
-  margin-bottom: 0.55rem;
-}
-
-.resume-card p { margin: 0 0 0.45rem; font-size: 0.88rem; }
-
 .slot-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 0.3rem;
   align-items: stretch;
+}
+
+.slot-row.auto-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.field-group {
+  display: grid;
+  gap: 0.16rem;
 }
 
 .slot-row .slot-tool {
@@ -974,6 +974,15 @@ button.primary, button.armed {
 .card.ending .record { margin: 0.4rem 0; color: var(--ink, inherit); }
 .card.ending.good h2 { color: #2f5a1e; }
 .card.ending.danger h2 { color: var(--danger); }
+
+.card.resume-card {
+  border-color: rgba(165, 107, 40, 0.55);
+  box-shadow: inset 3px 0 0 #c78620, 0 8px 18px rgba(60, 32, 12, 0.08);
+  padding: 0.6rem 0.72rem;
+  margin-bottom: 0.55rem;
+}
+
+.card.resume-card p { margin: 0 0 0.45rem; font-size: 0.88rem; }
 
 .trial-pill {
   margin: 0 0 0.5rem;

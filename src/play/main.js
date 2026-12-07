@@ -137,15 +137,26 @@ function boot() {
   };
   requestAnimationFrame(fit);
   window.addEventListener('resize', fit);
-  window.addEventListener('blur', () => {
+  const resetTouchState = () => {
     activePointers.clear();
     pinch = null;
     pointer = null;
+  };
+  window.addEventListener('blur', resetTouchState);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) resetTouchState();
+  });
+  window.addEventListener('pointerup', (event) => {
+    if (event.target !== canvas) onPointerCancel(event);
+  });
+  window.addEventListener('pointercancel', (event) => {
+    if (event.target !== canvas) onPointerCancel(event);
   });
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onPointerCancel);
+  canvas.addEventListener('lostpointercapture', onPointerCancel);
   canvas.addEventListener('pointerleave', () => {
     if (!armedStrike && !touchInspect) hover = null;
     paint();
@@ -280,11 +291,12 @@ function diplomacyBadge() {
 
 function resumeBanner() {
   if (!resumePrompt || state.turn > 1) return '';
+  const turn = escapeHtml(String(resumePrompt.turn));
   return `
     <section class="card resume-card">
-      <p><b>Campaign in progress:</b> ${escapeHtml(resumePrompt.name)} · turn ${resumePrompt.turn}</p>
+      <p><b>Campaign in progress:</b> ${escapeHtml(resumePrompt.name)} · turn ${turn}</p>
       <div class="demand-actions">
-        <button type="button" class="primary" data-cmd="resume-autosave">Resume turn ${resumePrompt.turn}</button>
+        <button type="button" class="primary" data-cmd="resume-autosave">Resume turn ${turn}</button>
         <button type="button" data-cmd="dismiss-resume">Dismiss</button>
       </div>
     </section>
@@ -979,9 +991,16 @@ function campaignGoalsCard() {
   const progress = getObjectiveProgress(state);
   const labels = state.objectives || [];
   const victoryConditions = state.campaign?.victoryConditions || [];
-  const doneCount = progress.filter((item) => item.done).length;
-  const rows = progress.map((item, index) => {
-    const label = labels[index] || victoryConditions[index - 5]?.label || item.detail;
+  const hasScenarioPortal = victoryConditions.some((condition) => condition.type === 'portal');
+  const items = progress
+    .map((item, index) => ({
+      item,
+      index,
+      label: labels[index] || victoryConditions[index - 5]?.label || item.detail
+    }))
+    .filter(({ index }) => !(hasScenarioPortal && index === 4));
+  const doneCount = items.filter(({ item }) => item.done).length;
+  const rows = items.map(({ item, label }) => {
     const detail = item.detail && item.detail !== label ? item.detail : '';
     return `
       <li class="${item.done ? 'done' : ''}">
@@ -995,7 +1014,7 @@ function campaignGoalsCard() {
   }).join('');
   return `
     <section class="card" id="campaignGoals">
-      <h2>Campaign goals <small class="muted">(${doneCount}/${progress.length})</small></h2>
+      <h2>Campaign goals <small class="muted">(${doneCount}/${items.length})</small></h2>
       <ul class="goal-list">${rows}</ul>
     </section>
   `;
@@ -1321,6 +1340,7 @@ function onPointerUp(event) {
     activePointers.delete(event.pointerId);
     if (pinch?.active) {
       if (activePointers.size === 0) pinch = null;
+      else if (activePointers.size >= 2) pinch.distance = Math.max(1, pinchDistance(activePointers));
       pointer = null;
       return;
     }
@@ -1342,6 +1362,7 @@ function onPointerUp(event) {
 function onPointerCancel(event) {
   activePointers.delete(event.pointerId);
   if (activePointers.size === 0) pinch = null;
+  else if (pinch?.active && activePointers.size >= 2) pinch.distance = Math.max(1, pinchDistance(activePointers));
   if (pointer?.id === event.pointerId || activePointers.size > 0) pointer = null;
 }
 
@@ -1998,7 +2019,16 @@ function undoLastOrder(redo = false) {
   buildType = null;
   endArmed = false;
   board.clearMotion();
+  const prevStatus = state.status;
   const result = redo ? getCommandHistory().redo(state) : getCommandHistory().undo(state);
+  if (result.ok) {
+    if (state.status !== 'playing') {
+      tab = 'field';
+      clearAutosave(isTrialGame(state));
+    } else if (prevStatus !== 'playing' && state.turn > 1) {
+      writeAutosave(state);
+    }
+  }
   notice(result.reason, result.ok ? 'good' : 'info');
   renderChrome();
   paint();
@@ -2062,6 +2092,32 @@ function onKey(event) {
   }
 }
 
+function readStorage(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key, value) {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function removeStorage(key) {
+  try {
+    localStorage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function trialSaveSlotName(current) {
   const diff = current.campaign?.difficultyName || 'Standard';
   const label = trialLabel(current);
@@ -2074,70 +2130,79 @@ function trialSaveSlotName(current) {
 function saveGame() {
   const serialized = serializeState(state);
   if (isTrialGame(state)) {
-    const slots = parseSaveSlots(localStorage.getItem(TRIAL_SAVE_SLOTS_KEY));
+    const slots = parseSaveSlots(readStorage(TRIAL_SAVE_SLOTS_KEY));
     const slot = createSaveSlot(state, serialized, { name: trialSaveSlotName(state) });
-    localStorage.setItem(TRIAL_SAVE_SLOTS_KEY, serializeSaveSlots(upsertSaveSlot(slots, slot)));
+    if (!writeStorage(TRIAL_SAVE_SLOTS_KEY, serializeSaveSlots(upsertSaveSlot(slots, slot)))) {
+      playAudioCue('error');
+      notice('Could not save (browser storage full or blocked). Delete an old save in Load.', 'bad');
+      return;
+    }
     playAudioCue('save');
     notice(`Saved trial: ${slot.name}.`, 'good');
     return;
   }
-  const slots = parseSaveSlots(localStorage.getItem(SAVE_SLOTS_KEY));
+  const slots = parseSaveSlots(readStorage(SAVE_SLOTS_KEY));
   const slot = createSaveSlot(state, serialized, { name: defaultSaveSlotName(state) });
-  localStorage.setItem(SAVE_SLOTS_KEY, serializeSaveSlots(upsertSaveSlot(slots, slot)));
-  localStorage.setItem(SAVE_KEY, serialized);
+  if (!writeStorage(SAVE_SLOTS_KEY, serializeSaveSlots(upsertSaveSlot(slots, slot)))) {
+    playAudioCue('error');
+    notice('Could not save (browser storage full or blocked). Delete an old save in Load.', 'bad');
+    return;
+  }
+  writeStorage(SAVE_KEY, serialized);
   playAudioCue('save');
   notice(`Saved ${slot.name}.`, 'good');
 }
 
 function readAutosave(isTrial = false) {
   try {
-    const raw = localStorage.getItem(isTrial ? TRIAL_AUTOSAVE_KEY : AUTOSAVE_KEY);
+    const raw = readStorage(isTrial ? TRIAL_AUTOSAVE_KEY : AUTOSAVE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed.data !== 'string' || !parsed.data) return null;
-    return parsed;
+    return {
+      ...parsed,
+      name: String(parsed.name || (isTrial ? 'Trial campaign' : 'Saved campaign')),
+      turn: Math.max(1, Math.floor(Number(parsed.turn) || 1)),
+      status: String(parsed.status || 'playing'),
+      data: parsed.data
+    };
   } catch {
     return null;
   }
 }
 
 function writeAutosave(current) {
-  try {
-    const trial = isTrialGame(current);
-    const serialized = serializeState(current);
-    const slot = createSaveSlot(current, serialized, {
-      id: trial ? 'trial-autosave' : 'autosave',
-      name: trial ? trialSaveSlotName(current) : defaultSaveSlotName(current)
-    });
-    localStorage.setItem(trial ? TRIAL_AUTOSAVE_KEY : AUTOSAVE_KEY, JSON.stringify(slot));
-  } catch {
-    // Storage can be blocked or full; never interrupt turn progression.
-  }
+  const trial = isTrialGame(current);
+  const serialized = serializeState(current);
+  const slot = createSaveSlot(current, serialized, {
+    id: trial ? 'trial-autosave' : 'autosave',
+    name: trial ? trialSaveSlotName(current) : defaultSaveSlotName(current)
+  });
+  writeStorage(trial ? TRIAL_AUTOSAVE_KEY : AUTOSAVE_KEY, JSON.stringify(slot));
 }
 
 function clearAutosave(isTrial = false) {
-  try {
-    localStorage.removeItem(isTrial ? TRIAL_AUTOSAVE_KEY : AUTOSAVE_KEY);
-  } catch {
-    // Ignore storage errors.
-  }
+  removeStorage(isTrial ? TRIAL_AUTOSAVE_KEY : AUTOSAVE_KEY);
 }
 
 function exportSlotFile(slot) {
   try {
-    const slug = String(slot.name || 'olundar').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'olundar';
+    const rawSlug = String(slot.name || 'save').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'save';
+    const slug = rawSlug.slice(0, 26).replace(/-+$/, '') || 'save';
+    const turn = Math.max(1, Math.floor(Number(slot.turn) || 1));
+    const filename = `olundar-${slug}-t${turn}.json`;
     const blob = new Blob([slot.data], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `olundar-${slug}-t${slot.turn || 1}.json`;
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return true;
+    return filename;
   } catch {
-    return false;
+    return '';
   }
 }
 
@@ -2151,6 +2216,9 @@ function loadSavedSnapshot(rawData, label) {
   endingMemo = { id: '', result: null };
   // Undo must not reach back into the campaign that was open before the load.
   getCommandHistory().clear();
+  activePointers.clear();
+  pinch = null;
+  pointer = null;
   modal.hidden = true;
   tab = 'field';
   logFilter = 'all';
@@ -2158,6 +2226,7 @@ function loadSavedSnapshot(rawData, label) {
   clearArmedStrike();
   buildType = null;
   endArmed = false;
+  board.clearMotion();
   const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
   board.focus(city?.x ?? 7, city?.y ?? 16);
   playAudioCue('load');
@@ -2172,32 +2241,49 @@ function renderSlotRow(slot, isTrial) {
   const exportAttr = isTrial ? 'data-export-trial' : 'data-export-slot';
   const delAttr = isTrial ? 'data-delete-trial' : 'data-delete-slot';
   const id = escapeHtml(slot.id);
+  const turn = escapeHtml(String(slot.turn));
   return `
     <div class="slot-row">
-      <button type="button" ${loadAttr}="${id}">${escapeHtml(slot.name)} · turn ${slot.turn}</button>
+      <button type="button" ${loadAttr}="${id}">${escapeHtml(slot.name)} · turn ${turn}</button>
       <button type="button" class="slot-tool" ${exportAttr}="${id}" title="Export save file" aria-label="Export ${escapeHtml(slot.name)}">↓</button>
       <button type="button" class="slot-tool slot-del" ${delAttr}="${id}" title="Delete save" aria-label="Delete ${escapeHtml(slot.name)}">×</button>
     </div>
   `;
 }
 
+function renderAutosaveRow(auto, isTrial) {
+  const kind = isTrial ? 'trial' : 'normal';
+  const prefix = isTrial ? 'Trial autosave' : 'Autosave';
+  const cls = isTrial ? '' : ' class="primary"';
+  const turn = escapeHtml(String(auto.turn));
+  return `
+    <div class="slot-row auto-row">
+      <button type="button"${cls} data-autosave="${kind}">${prefix} · ${escapeHtml(auto.name)} · turn ${turn}</button>
+      <button type="button" class="slot-tool slot-del" data-delete-autosave="${kind}" title="Clear ${prefix.toLowerCase()}" aria-label="Clear ${prefix.toLowerCase()}">×</button>
+    </div>
+  `;
+}
+
 function openLoad(statusMessage = '', statusTone = '') {
   dismissNotice();
+  activePointers.clear();
+  pinch = null;
+  pointer = null;
   const message = typeof statusMessage === 'string' ? statusMessage : '';
   const auto = readAutosave(false);
   const trialAuto = readAutosave(true);
-  const slots = parseSaveSlots(localStorage.getItem(SAVE_SLOTS_KEY));
-  const trialSlots = parseSaveSlots(localStorage.getItem(TRIAL_SAVE_SLOTS_KEY));
+  const slots = parseSaveSlots(readStorage(SAVE_SLOTS_KEY));
+  const trialSlots = parseSaveSlots(readStorage(TRIAL_SAVE_SLOTS_KEY));
   modal.hidden = false;
   modal.innerHTML = `
     <form class="dialog" id="loadDialog">
       <h2>Load</h2>
       ${message ? `<p class="note${statusTone === 'bad' ? ' danger' : ''}">${escapeHtml(message)}</p>` : ''}
       <div class="actions">
-        ${auto ? `<button type="button" class="primary" data-autosave="normal">Autosave · ${escapeHtml(auto.name)} · turn ${auto.turn}</button>` : ''}
+        ${auto ? renderAutosaveRow(auto, false) : ''}
         ${slots.map((slot) => renderSlotRow(slot, false)).join('') || (auto ? '' : '<p>No saved campaigns.</p>')}
         ${(trialAuto || trialSlots.length) ? `<p class="muted">Trial saves (kept apart from normal progress)</p>` : ''}
-        ${trialAuto ? `<button type="button" data-autosave="trial">Trial autosave · ${escapeHtml(trialAuto.name)} · turn ${trialAuto.turn}</button>` : ''}
+        ${trialAuto ? renderAutosaveRow(trialAuto, true) : ''}
         ${trialSlots.map((slot) => renderSlotRow(slot, true)).join('')}
         <div class="demand-actions">
           <button type="button" id="importSaveBtn">Import save (.json)</button>
@@ -2218,10 +2304,14 @@ function openLoad(statusMessage = '', statusTone = '') {
       const imported = importSaveSnapshot(text, { fileName: file.name });
       const trial = isTrialGame(imported.state);
       const storeKey = trial ? TRIAL_SAVE_SLOTS_KEY : SAVE_SLOTS_KEY;
-      const existing = parseSaveSlots(localStorage.getItem(storeKey));
-      localStorage.setItem(storeKey, serializeSaveSlots(upsertSaveSlot(existing, imported.slot)));
+      const existing = parseSaveSlots(readStorage(storeKey));
+      if (!writeStorage(storeKey, serializeSaveSlots(upsertSaveSlot(existing, imported.slot)))) {
+        playAudioCue('error');
+        openLoad('Could not store imported save (browser storage full or blocked). Delete an old save first.', 'bad');
+        return;
+      }
       playAudioCue('save');
-      openLoad(`Imported ${imported.slot.name} (turn ${imported.slot.turn}). Tap it above to load.`);
+      openLoad(`Imported ${imported.slot.name} (turn ${imported.slot.turn}). Tap it below to load.`);
     } catch (error) {
       playAudioCue('error');
       openLoad(error?.message || 'Could not import that save file.', 'bad');
@@ -2237,6 +2327,9 @@ function startNewCampaign({ scenarioId, difficultyId, seed, trials }) {
     seed,
     trials: parseTrialIds(trials)
   });
+  activePointers.clear();
+  pinch = null;
+  pointer = null;
   tab = 'field';
   logFilter = 'all';
   resumePrompt = null;
@@ -2245,6 +2338,7 @@ function startNewCampaign({ scenarioId, difficultyId, seed, trials }) {
   endArmed = false;
   modal.hidden = true;
   getCommandHistory().clear();
+  board.clearMotion();
   const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
   board.focus(city?.x ?? 7, city?.y ?? 16);
   const trialNote = trialLabel(state) ? ` [Trial: ${trialLabel(state)}]` : '';
@@ -2255,19 +2349,26 @@ function startNewCampaign({ scenarioId, difficultyId, seed, trials }) {
 
 function openNewGame() {
   dismissNotice();
+  activePointers.clear();
+  pinch = null;
+  pointer = null;
   const defaultTrials = new Set(initialTrials);
   modal.hidden = false;
   modal.innerHTML = `
     <form class="dialog" id="newGame">
       <h2>New campaign</h2>
-      <label>Scenario
-        <select name="scenario">${Object.values(SCENARIOS).map((item) => `<option value="${item.id}">${escapeHtml(item.name)}</option>`).join('')}</select>
+      <div class="field-group">
+        <label>Scenario
+          <select name="scenario" aria-describedby="scenarioBrief">${Object.values(SCENARIOS).map((item) => `<option value="${item.id}">${escapeHtml(item.name)}</option>`).join('')}</select>
+        </label>
         <p id="scenarioBrief" class="dialog-brief"></p>
-      </label>
-      <label>Difficulty
-        <select name="difficulty">${Object.values(DIFFICULTY_PRESETS).map((item) => `<option value="${item.id}" ${item.id === 'standard' ? 'selected' : ''}>${escapeHtml(item.name)}</option>`).join('')}</select>
+      </div>
+      <div class="field-group">
+        <label>Difficulty
+          <select name="difficulty" aria-describedby="difficultyBrief">${Object.values(DIFFICULTY_PRESETS).map((item) => `<option value="${item.id}" ${item.id === 'standard' ? 'selected' : ''}>${escapeHtml(item.name)}</option>`).join('')}</select>
+        </label>
         <p id="difficultyBrief" class="dialog-brief"></p>
-      </label>
+      </div>
       <label>Map
         <select name="map">
           <option value="scenario">The scenario's own map</option>
@@ -2298,12 +2399,27 @@ function openNewGame() {
   const recordEl = form.querySelector('#newRecord');
   const scenarioBrief = form.querySelector('#scenarioBrief');
   const difficultyBrief = form.querySelector('#difficultyBrief');
+  const applyScenarioLocks = (picked) => {
+    const locked = Boolean(picked?.challenge);
+    form.elements.difficulty.disabled = locked;
+    form.elements.map.disabled = locked;
+    form.elements.seed.disabled = locked;
+    if (locked) {
+      form.elements.difficulty.value = picked.difficultyId || 'legion';
+      form.elements.map.value = 'scenario';
+      form.elements.seed.value = '';
+    }
+  };
   const syncMeta = () => {
     const data = new FormData(form);
-    const scenarioId = data.get('scenario') || 'founding';
-    const difficultyId = data.get('difficulty') || 'standard';
-    if (scenarioBrief) scenarioBrief.textContent = SCENARIOS[scenarioId]?.text || '';
-    if (difficultyBrief) difficultyBrief.textContent = DIFFICULTY_PRESETS[difficultyId]?.text || '';
+    const scenarioId = form.elements.scenario.value || 'founding';
+    const picked = SCENARIOS[scenarioId] || SCENARIOS.founding;
+    const difficultyId = picked.challenge ? (picked.difficultyId || 'legion') : (form.elements.difficulty.value || 'standard');
+    if (scenarioBrief) scenarioBrief.textContent = picked.text || '';
+    if (difficultyBrief) {
+      const diffText = DIFFICULTY_PRESETS[difficultyId]?.text || '';
+      difficultyBrief.textContent = picked.challenge ? `${diffText} (Locked for the weekly challenge.)` : diffText;
+    }
     if (recordEl) recordEl.textContent = standingRecordText(scenarioId, difficultyId, data.getAll('trial'));
   };
   form.elements.scenario.addEventListener('change', () => {
@@ -2312,18 +2428,25 @@ function openNewGame() {
     if (picked?.difficultyId && DIFFICULTY_PRESETS[picked.difficultyId]) {
       form.elements.difficulty.value = picked.difficultyId;
     }
+    applyScenarioLocks(picked);
     syncMeta();
   });
   form.addEventListener('change', syncMeta);
+  applyScenarioLocks(SCENARIOS[form.elements.scenario.value]);
   syncMeta();
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const data = new FormData(event.target);
-    const scenario = SCENARIOS[data.get('scenario')] || SCENARIOS.founding;
+    const scenario = SCENARIOS[form.elements.scenario.value] || SCENARIOS.founding;
+    const difficultyId = scenario.challenge
+      ? (scenario.difficultyId || 'legion')
+      : (form.elements.difficulty.value || scenario.difficultyId || 'standard');
+    const mapChoice = scenario.challenge ? 'scenario' : form.elements.map.value;
+    const typedSeed = scenario.challenge ? '' : form.elements.seed.value;
     startNewCampaign({
       scenarioId: scenario.id,
-      difficultyId: data.get('difficulty') || scenario.difficultyId || 'standard',
-      seed: campaignSeedFor(scenario, data.get('map'), data.get('seed')),
+      difficultyId,
+      seed: campaignSeedFor(scenario, mapChoice, typedSeed),
       trials: data.getAll('trial')
     });
   });
@@ -2350,20 +2473,37 @@ function onModalClick(event) {
     modal.hidden = true;
     return;
   }
+  const deleteAutoKind = button.dataset.deleteAutosave;
+  if (deleteAutoKind === 'normal' || deleteAutoKind === 'trial') {
+    const isTrial = deleteAutoKind === 'trial';
+    clearAutosave(isTrial);
+    if (!isTrial) resumePrompt = null;
+    playAudioCue('select');
+    openLoad(`Cleared ${isTrial ? 'trial autosave' : 'autosave'}.`);
+    renderDock();
+    return;
+  }
   const autosaveKind = button.dataset.autosave;
   if (autosaveKind === 'normal' || autosaveKind === 'trial') {
-    const auto = readAutosave(autosaveKind === 'trial');
-    if (auto) loadSavedSnapshot(auto.data, `${autosaveKind === 'trial' ? 'Trial autosave' : 'Autosave'} · ${auto.name}`);
+    const isTrial = autosaveKind === 'trial';
+    const auto = readAutosave(isTrial);
+    if (!auto?.data || !loadSavedSnapshot(auto.data, `${isTrial ? 'Trial autosave' : 'Autosave'} · ${auto.name}`)) {
+      clearAutosave(isTrial);
+      if (!isTrial) resumePrompt = null;
+      playAudioCue('error');
+      openLoad('Could not load that autosave; it was cleared.', 'bad');
+      renderDock();
+    }
     return;
   }
   const exportTrialId = button.dataset.exportTrial;
   const exportSlotId = button.dataset.exportSlot;
   if (exportTrialId || exportSlotId) {
     const storeKey = exportTrialId ? TRIAL_SAVE_SLOTS_KEY : SAVE_SLOTS_KEY;
-    const slot = parseSaveSlots(localStorage.getItem(storeKey)).find((item) => item.id === (exportTrialId || exportSlotId));
+    const slot = parseSaveSlots(readStorage(storeKey)).find((item) => item.id === (exportTrialId || exportSlotId));
     if (slot) {
-      const ok = exportSlotFile(slot);
-      openLoad(ok ? `Exported ${slot.name}.json.` : 'Export failed.', ok ? '' : 'bad');
+      const filename = exportSlotFile(slot);
+      openLoad(filename ? `Exported ${filename}.` : 'Export failed.', filename ? '' : 'bad');
     }
     return;
   }
@@ -2372,10 +2512,14 @@ function onModalClick(event) {
   if (deleteTrialId || deleteSlotId) {
     const storeKey = deleteTrialId ? TRIAL_SAVE_SLOTS_KEY : SAVE_SLOTS_KEY;
     const targetId = deleteTrialId || deleteSlotId;
-    const slots = parseSaveSlots(localStorage.getItem(storeKey));
+    const slots = parseSaveSlots(readStorage(storeKey));
     const victim = slots.find((item) => item.id === targetId);
     if (!victim) return;
-    localStorage.setItem(storeKey, serializeSaveSlots(removeSaveSlot(slots, targetId)));
+    if (!writeStorage(storeKey, serializeSaveSlots(removeSaveSlot(slots, targetId)))) {
+      playAudioCue('error');
+      openLoad('Could not update saved slots (browser storage blocked).', 'bad');
+      return;
+    }
     playAudioCue('select');
     openLoad(`Deleted ${victim.name}.`);
     return;
@@ -2385,7 +2529,7 @@ function onModalClick(event) {
   if (!slotId && !trialSlotId) return;
   const storeKey = trialSlotId ? TRIAL_SAVE_SLOTS_KEY : SAVE_SLOTS_KEY;
   const targetId = trialSlotId || slotId;
-  const slot = parseSaveSlots(localStorage.getItem(storeKey)).find((item) => item.id === targetId);
+  const slot = parseSaveSlots(readStorage(storeKey)).find((item) => item.id === targetId);
   if (!slot) return;
   loadSavedSnapshot(slot.data, slot.name);
 }

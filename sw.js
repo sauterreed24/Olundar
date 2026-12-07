@@ -1,4 +1,4 @@
-const CACHE_NAME = 'olundar-pwa-v179';
+const CACHE_NAME = 'olundar-pwa-v180';
 const APP_SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -19,12 +19,20 @@ const APP_SHELL_ASSETS = [
   "./assets/sprites/terrain/ruins.png",
   "./assets/sprites/terrain/blight.png",
   "./data/meta.json",
-  "./data/units.json",
-  "./data/buildings.json",
+  "./data/difficulty.json",
+  "./data/scenarios.json",
   "./data/factions.json",
   "./data/terrain.json",
+  "./data/units.json",
+  "./data/buildings.json",
+  "./data/resources.json",
+  "./data/diplomacy.json",
+  "./data/war-aims.json",
   "./data/crisis.json",
+  "./data/map-lenses.json",
+  "./data/objectives.json",
   "./data/cosmetics.json",
+  "./data/edicts.json",
   "./src/audio.js",
   "./src/content.js",
   "./src/cosmetics.js",

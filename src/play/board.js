@@ -365,6 +365,8 @@ export function createBoard(canvas) {
     view.camY = clamp(y - rows / 2 + 0.5, 0, Math.max(0, MAP_HEIGHT - rows));
     view.cacheKey = '';
     view.dangerKey = '';
+    view.fieldKey = '';
+    view.buildKey = '';
     return layout();
   }
 
@@ -541,7 +543,6 @@ export function createBoard(canvas) {
     pan,
     panByPixels,
     zoomBy,
-    zoom: () => view.zoom,
     tileAtPoint,
     minimapAt,
     paint,
@@ -1337,7 +1338,9 @@ function paintMinimap(ctx, state, frame, selectedUnit, field, route = [], sites 
         ? '#fff6e0'
         : isEnemy(state, 'olundar', building.faction)
           ? '#ff6b57'
-          : '#79b8e6';
+          : state.factions.olundar?.pacts?.[building.faction]
+            ? '#79b8e6'
+            : '#d8c29a';
     ctx.fillRect(x0 + building.x * scale - 0.5, y0 + building.y * scale - 0.5, scale + 1.2, scale + 1.2);
   }
   if (selectedBuilding && isRevealed(state, selectedBuilding.x, selectedBuilding.y)) {
@@ -1397,7 +1400,9 @@ function paintMinimap(ctx, state, frame, selectedUnit, field, route = [], sites 
         ? (unit.hasActed ? '#8a7040' : '#f0c866')
         : isEnemy(state, 'olundar', unit.faction)
           ? '#ff6b57'
-          : '#79b8e6';
+          : state.factions.olundar?.pacts?.[unit.faction]
+            ? '#79b8e6'
+            : '#d8c29a';
     const extra = boss ? 1.8 : marked ? 1.4 : 0;
     const dot = Math.max(2, scale) + extra;
     ctx.fillRect(x0 + unit.x * scale - extra / 2, y0 + unit.y * scale - extra / 2, dot, dot);
