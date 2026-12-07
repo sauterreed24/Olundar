@@ -491,6 +491,22 @@ button.primary, button.armed {
   color: var(--muted);
 }
 
+.strike-strip {
+  margin: 0.45rem 0 0.55rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--line);
+}
+
+.strike-title {
+  margin: 0 0 0.3rem;
+  font-family: var(--sans);
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--danger);
+}
+
 .card {
   background: linear-gradient(180deg, rgba(255, 252, 246, 0.96), rgba(244, 232, 208, 0.96));
   border: 1px solid rgba(90, 58, 28, 0.2);

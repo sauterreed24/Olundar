@@ -1,4 +1,4 @@
-import { BUILDING_TYPES, DIFFICULTY_PRESETS, MAP_HEIGHT, MAP_WIDTH, RESOURCE_NAMES, SCENARIOS, SUN_EDICTS, UNIT_TYPES } from '../content.js';
+import { BUILDING_TYPES, DIFFICULTY_PRESETS, FACTIONS, MAP_HEIGHT, MAP_WIDTH, RESOURCE_NAMES, SCENARIOS, SUN_EDICTS, UNIT_TYPES } from '../content.js';
 import {
   attackCommand,
   buildCommand,
@@ -17,6 +17,7 @@ import {
 } from '../engine/commands.js';
 import { registerPwa } from '../pwa.js';
 import {
+  attackOptionsFor,
   createGame,
   deserializeState,
   endTurn,
@@ -52,6 +53,8 @@ import {
   canBuildOn,
   serializeState,
   tileAt,
+  trainingQueueLimit,
+  trainingTurnsFor,
   unitAt,
   upgradeCostFor,
   unitRank,
@@ -526,7 +529,29 @@ function holdingsFor(id) {
 }
 
 function openHolding(id) {
-  if (!id || id === 'people') return;
+  if (!id) return;
+  if (id === 'people') {
+    const housing = state.buildings
+      .filter((building) => building.faction === 'olundar' && building.turnsLeft <= 0 && (building.type === 'city' || building.type === 'outpost'))
+      .sort((a, b) => (a.type === 'city' ? -1 : 1) - (b.type === 'city' ? -1 : 1) || a.y - b.y || a.x - b.x);
+    if (!housing.length) return;
+    const index = housing.findIndex((building) => building.id === state.selectedBuildingId);
+    const next = housing[(index + 1) % housing.length];
+    state.selectedBuildingId = next.id;
+    state.selectedUnitId = null;
+    tab = 'field';
+    clearArmedStrike();
+    buildType = null;
+    endArmed = false;
+    board.ensureVisible(next.x, next.y);
+    playAudioCue('select');
+    const player = state.factions.olundar;
+    const tight = player.population >= player.housing - 6;
+    notice(tight ? `${next.name} — housing tight (${player.population}/${player.housing}); upgrade Olundar Prime for +10.` : `${next.name} (${player.population}/${player.housing} people).`, 'info');
+    renderChrome();
+    paint();
+    return;
+  }
   const holdings = holdingsFor(id);
   if (!holdings.length) {
     notice(`No holding yields ${RESOURCE_NAMES[id] || id}.`, 'info');
@@ -800,6 +825,7 @@ function unitCard(unit) {
       ${mine && !unit.hasActed && unit.moved ? '<p class="note">Marched this turn. A red bracket can still be struck, or fortify to end its order.</p>' : ''}
       ${mine && !unit.hasActed && !unit.moved ? `<p class="note">The pennant means this order is still open. Crimson steps are exposed. A red bracket can be struck${def.tags.includes('mounted') ? '. Riding 2 or more tiles before striking charges for +2' : ''}.</p>` : ''}
       ${buildType ? `<p class="note">The chip is the yield once the holding stands. Gold brackets mark richer ground. A red wash will not take it.</p>` : ''}
+      ${mine && !unit.hasActed && state.status === 'playing' ? strikeTargetsBlock(unit) : ''}
       <div class="actions">
         ${mine && canStillMove(unit) ? stepUpButton(unit) : ''}
         ${mine && canStillMove(unit) ? dawnButton(unit) : ''}
@@ -808,6 +834,55 @@ function unitCard(unit) {
         ${buildType ? `<button type="button" data-cmd="cancel-build">Cancel build</button>` : ''}
       </div>
     </section>
+  `;
+}
+
+function strikeTargetsBlock(unit) {
+  const options = attackOptionsFor(state, unit);
+  if (!options.length) return '';
+  const rows = options.map((opt) => {
+    const forecast = opt.kind === 'unit'
+      ? forecastUnitAttack(state, unit.id, opt.ref.id)
+      : forecastBuildingAttack(state, unit.id, opt.ref.id);
+    if (!forecast?.ok) return null;
+    const tag = forecast.portalReforms
+      ? 'reforms'
+      : forecast.lethal
+        ? (opt.kind === 'unit' ? 'kills' : 'falls')
+        : `−${forecast.damage}`;
+    const hpAfter = Math.max(0, (opt.ref.hp || 0) - (forecast.damage || 0));
+    const counter = forecast.portalReforms
+      ? 'Vorgath lives — portal reforms on hit'
+      : forecast.counterDamage > 0
+        ? (forecast.attackerLethal ? `fatal counter −${forecast.counterDamage}` : `takes ${forecast.counterDamage} back`)
+        : 'no counterblow';
+    const hint = forecast.portalReforms
+      ? counter
+      : `HP ${opt.ref.hp}→${hpAfter} · ${counter}`;
+    return {
+      kind: opt.kind,
+      id: opt.ref.id,
+      name: opt.ref.name,
+      tag,
+      hint,
+      lethal: Boolean(forecast.lethal && !forecast.portalReforms),
+      danger: Boolean(forecast.attackerLethal || forecast.portalReforms),
+      damage: forecast.damage || 0
+    };
+  }).filter(Boolean).sort((a, b) => Number(b.lethal) - Number(a.lethal) || (a.kind === 'unit' ? -1 : 1) - (b.kind === 'unit' ? -1 : 1) || b.damage - a.damage);
+  if (!rows.length) return '';
+  return `
+    <div class="strike-strip">
+      <p class="strike-title">In strike range</p>
+      <div class="choice-list">
+        ${rows.map((row) => `
+          <div class="choice-row">
+            <button type="button" class="${row.lethal ? 'primary' : 'armed'}" data-cmd="quick-strike" data-target-kind="${row.kind}" data-target-id="${escapeHtml(row.id)}">Strike ${escapeHtml(row.name)} · ${escapeHtml(row.tag)}</button>
+            <small class="choice-hint${row.danger ? ' bad' : ''}">${escapeHtml(row.hint)}</small>
+          </div>
+        `).join('')}
+      </div>
+    </div>
   `;
 }
 
@@ -873,28 +948,87 @@ function stepUp() {
   run(moveCommand(unit.id, approach.x, approach.y), { stay: true });
 }
 
+function formatYieldLine(income) {
+  const parts = [];
+  for (const key of ['food', 'wood', 'stone', 'iron', 'gold', 'influence']) {
+    const amount = income?.[key] || 0;
+    if (amount > 0) parts.push(`+${amount} ${key}`);
+  }
+  return parts.join(', ');
+}
+
+function upgradePreviewText(building) {
+  const def = BUILDING_TYPES[building.type];
+  const currentLevel = building.upgraded || 0;
+  const nextLevel = currentLevel + 1;
+  const gains = [`+${Math.ceil(def.hp * 0.25)} HP`];
+  const nowIncome = incomeForBuilding(state, building);
+  const nextIncome = incomeForBuilding(state, { ...building, upgraded: nextLevel });
+  const yieldDiff = {};
+  for (const key of ['food', 'wood', 'stone', 'iron', 'gold', 'influence']) {
+    const diff = (nextIncome[key] || 0) - (nowIncome[key] || 0);
+    if (diff > 0) yieldDiff[key] = diff;
+  }
+  const yieldText = formatYieldLine(yieldDiff);
+  if (yieldText) gains.push(`${yieldText}/turn`);
+  if (building.type === 'city') gains.push('+10 housing, +1 morale');
+  if (def.trains?.length) {
+    gains.push('+1 queue');
+    if (nextLevel === 2) gains.push('−1 train turn');
+  }
+  if (def.rally || building.type === 'city' || building.type === 'outpost') gains.push('+1 rally reach');
+  gains.push('+1 sight');
+  return gains.join(' · ');
+}
+
 function buildingCard(building) {
   const def = BUILDING_TYPES[building.type];
   const mine = building.faction === 'olundar';
-  const trains = mine && building.turnsLeft <= 0 ? def.trains.map((type) => {
+  const factionName = FACTIONS[building.faction]?.name || building.faction;
+  const tier = (building.upgraded || 0) + 1;
+  const ready = mine && building.turnsLeft <= 0;
+  const yieldText = ready ? formatYieldLine(incomeForBuilding(state, building)) : '';
+  const queueCap = def.trains?.length ? trainingQueueLimit(building) : 0;
+  const queueFull = Boolean(queueCap && (building.queue?.length || 0) >= queueCap);
+  const trains = ready && def.trains?.length ? def.trains.map((type) => {
     const unit = UNIT_TYPES[type];
+    const turns = trainingTurnsFor(building, type);
     const bite = upkeepPhrase(unit);
-    const name = bite ? `Train ${unit.name}, ${bite}` : `Train ${unit.name}`;
-    return orderButton({ cmd: 'train', attrs: `data-unit="${type}"`, name, cost: unit.cost });
+    const name = bite ? `Train ${unit.name} (${turns}t, ${bite})` : `Train ${unit.name} (${turns}t)`;
+    return orderButton({ cmd: 'train', attrs: `data-unit="${type}"`, name, cost: unit.cost, enabled: !queueFull });
   }).join('') : '';
+  const maxTier = (building.upgraded || 0) >= 2;
+  const upgradeBlock = ready
+    ? (maxTier
+      ? '<p class="note"><b>Max tier (Tier 3)</b> — fully upgraded.</p>'
+      : `<div class="choice-row">${orderButton({ cmd: 'upgrade', name: `Upgrade to Tier ${tier + 1}`, cost: upgradeCostFor(building) })}<small class="choice-hint">${escapeHtml(upgradePreviewText(building))}</small></div>`)
+    : '';
+  let intel = '';
+  if (!mine) {
+    if (building.type === 'portal') {
+      intel = state.flags.bossSlain
+        ? '<p class="note"><b>Vorgath is dead.</b> Destroy the Bone Portal to win the campaign.</p>'
+        : '<p class="note danger"><b>Protected while Vorgath lives.</b> Kill Vorgath the Hollow Crown first, or the portal reforms.</p>';
+    } else if (['bonePit', 'graveForge', 'necropolis'].includes(building.type)) {
+      intel = '<p class="note">Deadwalker stronghold — destroying it clears nearby blight and slows undead spawning.</p>';
+    }
+  }
   return `
     <section class="card">
       <div class="unit-head">
         ${buildingPortrait(building)}
         <div>
           <h2>${escapeHtml(building.name)}</h2>
-          <p class="role">${escapeHtml(def.name)} · tier ${(building.upgraded || 0) + 1}</p>
+          <p class="role">${mine ? `${escapeHtml(def.name)} · tier ${tier}` : `${escapeHtml(factionName)} · ${escapeHtml(def.name)}`}</p>
         </div>
       </div>
-      <p class="muted">${building.hp}/${building.maxHp} HP</p>
+      <p class="muted">${building.hp}/${building.maxHp} HP${queueCap && ready ? ` · Queue ${building.queue?.length || 0}/${queueCap}` : ''}</p>
       <p>${escapeHtml(def.text)}</p>
+      ${yieldText ? `<p class="note"><b>Yields:</b> ${escapeHtml(yieldText)} / turn.</p>` : ''}
+      ${intel}
       ${workMeter(building, def)}
       ${building.turnsLeft > 0 ? `<p class="note">Finishes in ${building.turnsLeft} turn${building.turnsLeft === 1 ? '' : 's'}.</p>` : ''}
+      ${queueFull && ready ? `<p class="note">Training queue full (${building.queue.length}/${queueCap}).</p>` : ''}
       ${(building.queue || []).map((entry) => {
         const trainee = UNIT_TYPES[entry.unitType];
         const name = trainee?.name || 'A company';
@@ -905,7 +1039,7 @@ function buildingCard(building) {
       }).join('')}
       <div class="actions">
         ${trains}
-        ${mine && building.turnsLeft <= 0 ? orderButton({ cmd: 'upgrade', name: 'Upgrade', cost: upgradeCostFor(building) }) : ''}
+        ${upgradeBlock}
       </div>
     </section>
   `;
@@ -1206,6 +1340,13 @@ function onDockClick(event) {
   }
   if (cmd === 'open-load') {
     openLoad();
+    return;
+  }
+  if (cmd === 'quick-strike') {
+    const unit = state.units.find((item) => item.id === state.selectedUnitId && item.faction === 'olundar' && !item.hasActed);
+    const kind = button.dataset.targetKind === 'building' ? 'building' : 'unit';
+    const targetId = button.dataset.targetId;
+    if (unit && targetId) run(attackCommand(unit.id, targetId, kind));
     return;
   }
   if (cmd === 'fortify') fortifySelected();
