@@ -402,6 +402,35 @@ button.primary, button.armed {
   gap: 0.4rem;
 }
 
+.resume-card {
+  border-color: rgba(165, 107, 40, 0.55);
+  box-shadow: inset 3px 0 0 #c78620, 0 8px 18px rgba(60, 32, 12, 0.08);
+  padding: 0.6rem 0.72rem;
+  margin-bottom: 0.55rem;
+}
+
+.resume-card p { margin: 0 0 0.45rem; font-size: 0.88rem; }
+
+.slot-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0.3rem;
+  align-items: stretch;
+}
+
+.slot-row .slot-tool {
+  min-width: 2.1rem;
+  padding: 0.42rem 0.5rem;
+  text-align: center;
+  font-family: var(--sans);
+  font-weight: 700;
+}
+
+.slot-row .slot-del:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
 .choice-row {
   display: grid;
   gap: 0.18rem;

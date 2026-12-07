@@ -4,6 +4,7 @@
 // they never touch normal progress or personal bests.
 
 export const TRIAL_SAVE_SLOTS_KEY = 'olundar.deadwalker.trialSaveSlots';
+export const TRIAL_AUTOSAVE_KEY = 'olundar.deadwalker.trialAutosave';
 export const TRIAL_RECORDS_KEY = 'olundar.deadwalker.trialRecords';
 
 export const TRIALS = {

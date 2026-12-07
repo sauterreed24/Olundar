@@ -58,13 +58,15 @@ import {
   canStillMove
 } from '../rules.js';
 import { fallCause, formatRecordSummary, noteCampaignEnd, parseRecords, recordsFor, recordsStorageKey, victoryCause } from '../records.js';
-import { TRIALS, TRIAL_SAVE_SLOTS_KEY, activeTrials, isTrialGame, parseTrialIds, trialLabel, trialsFromSearch } from '../trials.js';
-import { createSaveSlot, defaultSaveSlotName, parseSaveSlots, serializeSaveSlots, upsertSaveSlot } from '../saveSlots.js';
+import { TRIALS, TRIAL_AUTOSAVE_KEY, TRIAL_SAVE_SLOTS_KEY, activeTrials, isTrialGame, parseTrialIds, trialLabel, trialsFromSearch } from '../trials.js';
+import { createSaveSlot, defaultSaveSlotName, parseSaveSlots, removeSaveSlot, serializeSaveSlots, upsertSaveSlot } from '../saveSlots.js';
+import { importSaveSnapshot } from '../saveTransfer.js';
 import { initAudioPreference, audioCueForCommand, playAudioCue, toggleAudio, audioIsEnabled, updateAmbientTileSound, updateDynamicMusic } from '../audio.js';
 import { BUILDING_SPRITE_ORDER, approachFor, coverClause, createBoard, dawnStepFor, groundAStepWouldOpen, holdingLine, hostsReaching, hoverSummary, loadUnitSprites, musterGround, musterOnTile, plannedYieldLabel, reachersFor, stoodBeside, traceMovePath, UNIT_SPRITE_ORDER, visibleMarchAnchor, visibleThreats, warClock } from './board.js';
 
 const SAVE_KEY = 'olundar.deadwalker.prototype.save';
 const SAVE_SLOTS_KEY = 'olundar.deadwalker.prototype.saveSlots';
+const AUTOSAVE_KEY = 'olundar.deadwalker.autosave';
 const BUILD_ORDER = ['farm', 'lumberCamp', 'mine', 'road', 'watchtower', 'wall', 'rallyBanner', 'barracks', 'archeryYard', 'stable', 'workshop', 'shrine', 'outpost'];
 const RESOURCE_ICONS = {
   food: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14V6M8 8c2.2-1.6 3.2-3.6 2.4-6-2.2.8-3.4 2.8-2.4 6M8 9C6 7.2 4.2 6.2 3 3c.2 3 2.2 4.8 5 6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
@@ -86,6 +88,10 @@ const board = createBoard(canvas);
 
 const initialTrials = typeof window !== 'undefined' ? trialsFromSearch(window.location.search) : [];
 let state = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'Olundar-Founding', trials: initialTrials });
+let resumePrompt = initialTrials.length ? null : (() => {
+  const auto = readAutosave(false);
+  return auto && auto.status === 'playing' && auto.turn > 1 ? auto : null;
+})();
 let hover = null;
 let armedStrike = null;
 let touchInspect = false;
@@ -263,6 +269,19 @@ function diplomacyBadge() {
   return ready ? '<span class="tab-dot" title="Accord or promise available"></span>' : '';
 }
 
+function resumeBanner() {
+  if (!resumePrompt || state.turn > 1) return '';
+  return `
+    <section class="card resume-card">
+      <p><b>Campaign in progress:</b> ${escapeHtml(resumePrompt.name)} · turn ${resumePrompt.turn}</p>
+      <div class="demand-actions">
+        <button type="button" class="primary" data-cmd="resume-autosave">Resume turn ${resumePrompt.turn}</button>
+        <button type="button" data-cmd="dismiss-resume">Dismiss</button>
+      </div>
+    </section>
+  `;
+}
+
 function renderDock() {
   const glanceText = orderGlance();
   const clock = warClock(state);
@@ -276,6 +295,7 @@ function renderDock() {
       ${tabButton('log', 'Log')}
     </div>
     ${trialText ? `<p class="note trial-pill"><b>Trial:</b> ${escapeHtml(trialText)} · separate saves &amp; records</p>` : ''}
+    ${onField ? resumeBanner() : ''}
     ${onField ? `<p id="glance" class="glance">${escapeHtml(glanceText)}</p>` : ''}
     ${onField ? companyRoster() : ''}
     ${onField ? `<p class="aim"><b>${escapeHtml(clock.title)}</b> ${escapeHtml(clock.detail)}</p>` : ''}
@@ -1096,6 +1116,20 @@ function onDockClick(event) {
     renderDock();
     return;
   }
+  if (cmd === 'resume-autosave') {
+    const auto = resumePrompt || readAutosave(false);
+    resumePrompt = null;
+    if (!auto?.data || !loadSavedSnapshot(auto.data, `Autosave · ${auto.name}`)) {
+      clearAutosave(false);
+      renderDock();
+    }
+    return;
+  }
+  if (cmd === 'dismiss-resume') {
+    resumePrompt = null;
+    renderDock();
+    return;
+  }
   if (cmd === 'fortify') fortifySelected();
   else if (cmd === 'step-up') stepUp();
   else if (cmd === 'dawn') openDawn();
@@ -1354,10 +1388,12 @@ function run(command, options = {}) {
   }
   if (nextUnit) text = `${text} ${nextUnit.name} is next.`;
   if (command.type === 'move' && result?.strikeReady) text = `${text} A foe is in reach: strike now, or fortify.`;
+  if (result?.ok !== false) resumePrompt = null;
   notice(text, result?.ok === false || result?.outcome?.tone === 'danger' ? 'bad' : 'good');
   const focus = state.units.find((unit) => unit.id === state.selectedUnitId) || state.buildings.find((building) => building.id === state.selectedBuildingId);
   if (focus) board.ensureVisible(focus.x, focus.y);
   if (state.status !== 'playing') tab = 'field';
+  if (state.status !== 'playing') clearAutosave(isTrialGame(state));
   paint();
   renderChrome();
   return result;
@@ -1744,7 +1780,13 @@ function requestEndTurn() {
       if (city) board.glideTo(city.x, city.y);
     }
   }
-  if (state.status !== 'playing') tab = 'field';
+  resumePrompt = null;
+  if (state.status !== 'playing') {
+    tab = 'field';
+    clearAutosave(isTrialGame(state));
+  } else {
+    writeAutosave(state);
+  }
   renderChrome();
   ledgerPulse = new Set();
   freshCompany = new Set();
@@ -1935,21 +1977,144 @@ function saveGame() {
   notice(`Saved ${slot.name}.`, 'good');
 }
 
-function openLoad() {
+function readAutosave(isTrial = false) {
+  try {
+    const raw = localStorage.getItem(isTrial ? TRIAL_AUTOSAVE_KEY : AUTOSAVE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.data !== 'string' || !parsed.data) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeAutosave(current) {
+  try {
+    const trial = isTrialGame(current);
+    const serialized = serializeState(current);
+    const slot = createSaveSlot(current, serialized, {
+      id: trial ? 'trial-autosave' : 'autosave',
+      name: trial ? trialSaveSlotName(current) : defaultSaveSlotName(current)
+    });
+    localStorage.setItem(trial ? TRIAL_AUTOSAVE_KEY : AUTOSAVE_KEY, JSON.stringify(slot));
+  } catch {
+    // Storage can be blocked or full; never interrupt turn progression.
+  }
+}
+
+function clearAutosave(isTrial = false) {
+  try {
+    localStorage.removeItem(isTrial ? TRIAL_AUTOSAVE_KEY : AUTOSAVE_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function exportSlotFile(slot) {
+  try {
+    const slug = String(slot.name || 'olundar').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'olundar';
+    const blob = new Blob([slot.data], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `olundar-${slug}-t${slot.turn || 1}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function loadSavedSnapshot(rawData, label) {
+  try {
+    state = deserializeState(rawData);
+  } catch {
+    notice('Could not load that save.', 'bad');
+    return false;
+  }
+  endingMemo = { id: '', result: null };
+  // Undo must not reach back into the campaign that was open before the load.
+  getCommandHistory().clear();
+  modal.hidden = true;
+  tab = 'field';
+  logFilter = 'all';
+  resumePrompt = null;
+  clearArmedStrike();
+  buildType = null;
+  endArmed = false;
+  const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
+  board.focus(city?.x ?? 7, city?.y ?? 16);
+  playAudioCue('load');
+  notice(`Loaded ${label}.`, 'good');
+  renderChrome();
+  paint();
+  return true;
+}
+
+function renderSlotRow(slot, isTrial) {
+  const loadAttr = isTrial ? 'data-trial-slot' : 'data-slot';
+  const exportAttr = isTrial ? 'data-export-trial' : 'data-export-slot';
+  const delAttr = isTrial ? 'data-delete-trial' : 'data-delete-slot';
+  const id = escapeHtml(slot.id);
+  return `
+    <div class="slot-row">
+      <button type="button" ${loadAttr}="${id}">${escapeHtml(slot.name)} · turn ${slot.turn}</button>
+      <button type="button" class="slot-tool" ${exportAttr}="${id}" title="Export save file" aria-label="Export ${escapeHtml(slot.name)}">↓</button>
+      <button type="button" class="slot-tool slot-del" ${delAttr}="${id}" title="Delete save" aria-label="Delete ${escapeHtml(slot.name)}">×</button>
+    </div>
+  `;
+}
+
+function openLoad(statusMessage = '', statusTone = '') {
   dismissNotice();
+  const message = typeof statusMessage === 'string' ? statusMessage : '';
+  const auto = readAutosave(false);
+  const trialAuto = readAutosave(true);
   const slots = parseSaveSlots(localStorage.getItem(SAVE_SLOTS_KEY));
   const trialSlots = parseSaveSlots(localStorage.getItem(TRIAL_SAVE_SLOTS_KEY));
   modal.hidden = false;
   modal.innerHTML = `
-    <form class="dialog">
+    <form class="dialog" id="loadDialog">
       <h2>Load</h2>
+      ${message ? `<p class="note${statusTone === 'bad' ? ' danger' : ''}">${escapeHtml(message)}</p>` : ''}
       <div class="actions">
-        ${slots.map((slot) => `<button type="button" data-slot="${escapeHtml(slot.id)}">${escapeHtml(slot.name)} · turn ${slot.turn}</button>`).join('') || '<p>No saved campaigns.</p>'}
-        ${trialSlots.length ? `<p class="muted">Trial saves (kept apart from normal progress)</p>${trialSlots.map((slot) => `<button type="button" data-trial-slot="${escapeHtml(slot.id)}">${escapeHtml(slot.name)} · turn ${slot.turn}</button>`).join('')}` : ''}
-        <button type="button" data-close="1">Close</button>
+        ${auto ? `<button type="button" class="primary" data-autosave="normal">Autosave · ${escapeHtml(auto.name)} · turn ${auto.turn}</button>` : ''}
+        ${slots.map((slot) => renderSlotRow(slot, false)).join('') || (auto ? '' : '<p>No saved campaigns.</p>')}
+        ${(trialAuto || trialSlots.length) ? `<p class="muted">Trial saves (kept apart from normal progress)</p>` : ''}
+        ${trialAuto ? `<button type="button" data-autosave="trial">Trial autosave · ${escapeHtml(trialAuto.name)} · turn ${trialAuto.turn}</button>` : ''}
+        ${trialSlots.map((slot) => renderSlotRow(slot, true)).join('')}
+        <div class="demand-actions">
+          <button type="button" id="importSaveBtn">Import save (.json)</button>
+          <button type="button" data-close="1">Close</button>
+        </div>
+        <input type="file" id="importSaveInput" accept=".json,application/json" hidden />
       </div>
     </form>
   `;
+  const importBtn = modal.querySelector('#importSaveBtn');
+  const importInput = modal.querySelector('#importSaveInput');
+  importBtn?.addEventListener('click', () => importInput?.click());
+  importInput?.addEventListener('change', async () => {
+    const file = importInput.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const imported = importSaveSnapshot(text, { fileName: file.name });
+      const trial = isTrialGame(imported.state);
+      const storeKey = trial ? TRIAL_SAVE_SLOTS_KEY : SAVE_SLOTS_KEY;
+      const existing = parseSaveSlots(localStorage.getItem(storeKey));
+      localStorage.setItem(storeKey, serializeSaveSlots(upsertSaveSlot(existing, imported.slot)));
+      playAudioCue('save');
+      openLoad(`Imported ${imported.slot.name} (turn ${imported.slot.turn}). Tap it above to load.`);
+    } catch (error) {
+      playAudioCue('error');
+      openLoad(error?.message || 'Could not import that save file.', 'bad');
+    }
+  });
 }
 
 function openNewGame() {
@@ -2018,6 +2183,7 @@ function openNewGame() {
     });
     tab = 'field';
     logFilter = 'all';
+    resumePrompt = null;
     buildType = null;
     clearArmedStrike();
     endArmed = false;
@@ -2043,33 +2209,54 @@ function campaignSeedFor(scenario, mapChoice, typed) {
 }
 
 function onModalClick(event) {
-  if (event.target.dataset.close || event.target === modal) {
+  if (event.target === modal) {
     modal.hidden = true;
     return;
   }
-  const trialSlotId = event.target.dataset?.trialSlot;
-  const slotId = event.target.dataset?.slot;
+  const button = event.target.closest?.('button');
+  if (!button) return;
+  if (button.dataset.close) {
+    modal.hidden = true;
+    return;
+  }
+  const autosaveKind = button.dataset.autosave;
+  if (autosaveKind === 'normal' || autosaveKind === 'trial') {
+    const auto = readAutosave(autosaveKind === 'trial');
+    if (auto) loadSavedSnapshot(auto.data, `${autosaveKind === 'trial' ? 'Trial autosave' : 'Autosave'} · ${auto.name}`);
+    return;
+  }
+  const exportTrialId = button.dataset.exportTrial;
+  const exportSlotId = button.dataset.exportSlot;
+  if (exportTrialId || exportSlotId) {
+    const storeKey = exportTrialId ? TRIAL_SAVE_SLOTS_KEY : SAVE_SLOTS_KEY;
+    const slot = parseSaveSlots(localStorage.getItem(storeKey)).find((item) => item.id === (exportTrialId || exportSlotId));
+    if (slot) {
+      const ok = exportSlotFile(slot);
+      openLoad(ok ? `Exported ${slot.name}.json.` : 'Export failed.', ok ? '' : 'bad');
+    }
+    return;
+  }
+  const deleteTrialId = button.dataset.deleteTrial;
+  const deleteSlotId = button.dataset.deleteSlot;
+  if (deleteTrialId || deleteSlotId) {
+    const storeKey = deleteTrialId ? TRIAL_SAVE_SLOTS_KEY : SAVE_SLOTS_KEY;
+    const targetId = deleteTrialId || deleteSlotId;
+    const slots = parseSaveSlots(localStorage.getItem(storeKey));
+    const victim = slots.find((item) => item.id === targetId);
+    if (!victim) return;
+    localStorage.setItem(storeKey, serializeSaveSlots(removeSaveSlot(slots, targetId)));
+    playAudioCue('select');
+    openLoad(`Deleted ${victim.name}.`);
+    return;
+  }
+  const trialSlotId = button.dataset.trialSlot;
+  const slotId = button.dataset.slot;
   if (!slotId && !trialSlotId) return;
   const storeKey = trialSlotId ? TRIAL_SAVE_SLOTS_KEY : SAVE_SLOTS_KEY;
   const targetId = trialSlotId || slotId;
   const slot = parseSaveSlots(localStorage.getItem(storeKey)).find((item) => item.id === targetId);
   if (!slot) return;
-  state = deserializeState(slot.data);
-  endingMemo = { id: '', result: null };
-  // Undo must not reach back into the campaign that was open before the load.
-  getCommandHistory().clear();
-  modal.hidden = true;
-  tab = 'field';
-  logFilter = 'all';
-  clearArmedStrike();
-  buildType = null;
-  endArmed = false;
-  const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
-  board.focus(city?.x ?? 7, city?.y ?? 16);
-  playAudioCue('load');
-  notice(`Loaded ${slot.name}.`, 'good');
-  renderChrome();
-  paint();
+  loadSavedSnapshot(slot.data, slot.name);
 }
 
 function dismissNotice() {
