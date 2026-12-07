@@ -25,6 +25,7 @@ import {
   addBuilding,
   addUnit,
   attackBuilding,
+  attackOptionsFor,
   attackUnit,
   canAfford,
   canBuildOn,
@@ -2405,6 +2406,33 @@ check('Round 8 autosave isolation, save transfer, Campaign Goals, briefs, pinch-
   for (const match of contentJs.matchAll(/from '\.\.\/(data\/[^']+\.json)'/g)) {
     assert(swAssets.includes(`./${match[1]}`), `sw.js must precache ./${match[1]} for offline PWA boot.`);
   }
+});
+
+check('Round 9 rich building cards, quick-strike strip, Siege Ops Locate, Weekly Challenge export, and Guide/Mixer hold', () => {
+  // Behavioral checks on underlying rules helpers wired in Round 9
+  const game = createGame({ scenarioId: 'weeklyChallenge', difficultyId: 'legion', seed: 'Weekly-Challenge' });
+  const city = game.buildings.find((b) => b.faction === 'olundar' && b.type === 'city');
+  assert(trainingQueueLimit(city) === 3, 'Tier 1 training queue cap must be 3.');
+  city.upgraded = 2;
+  assert(trainingQueueLimit(city) === 5, 'Tier 3 training queue cap must be 5.');
+  const legion = game.units.find((u) => u.faction === 'olundar' && u.type === 'legionary');
+  addUnit(game, 'boneThrall', 'dead', legion.x + 1, legion.y);
+  updateVisibility(game);
+  assert(attackOptionsFor(game, legion).length >= 1, 'attackOptionsFor must surface adjacent visible enemies.');
+  game.turn = 12;
+  assert(getSiegeOperations(game).visible, 'getSiegeOperations must become visible in midgame.');
+  const challengeExport = getChallengeLeaderboardExport(game);
+  assert(Number.isFinite(challengeExport?.leaderboard?.entries?.[0]?.score), 'getChallengeLeaderboardExport must expose leaderboard.entries[0].score.');
+
+  const playJs = readProjectFile('src/play/main.js');
+  assert(playJs.includes('upgradePreviewText(') && playJs.includes('Max tier (Tier 3)') && playJs.includes('trainingQueueLimit('), 'buildingCard must show yield, upgrade preview, queue cap, and Max tier status.');
+  assert(playJs.includes('strikeTargetsBlock(') && playJs.includes("cmd === 'quick-strike'"), 'unitCard must wire the In strike range quick-strike strip through Command.execute.');
+  assert(playJs.includes("id === 'people'") && playJs.includes('siegeOperationsCard()') && playJs.includes("cmd === 'locate'"), 'People chip focus, Siege Operations card, and Locate buttons must be wired.');
+  assert(playJs.includes("cmd === 'export-score'") && playJs.includes('leaderboard?.entries?.[0]?.score'), 'Weekly Challenge ending score readout and export must read leaderboard.entries[0].score.');
+  assert(playJs.includes('openGuide') && playJs.includes('AUDIO_MIXER_KEY') && playJs.includes('setBusVolume('), 'Guide modal and persisted Audio Mixer must be wired.');
+
+  const html = readProjectFile('index.html');
+  assert(html.includes('id="guideTop"'), 'index.html must include the #guideTop map control button.');
 });
 
 for (const { name, fn } of checks) {

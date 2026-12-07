@@ -67,12 +67,13 @@ import { fallCause, formatRecordSummary, noteCampaignEnd, parseRecords, recordsF
 import { TRIALS, TRIAL_AUTOSAVE_KEY, TRIAL_SAVE_SLOTS_KEY, activeTrials, isTrialGame, parseTrialIds, trialLabel, trialsFromSearch } from '../trials.js';
 import { createSaveSlot, defaultSaveSlotName, parseSaveSlots, removeSaveSlot, serializeSaveSlots, upsertSaveSlot } from '../saveSlots.js';
 import { importSaveSnapshot } from '../saveTransfer.js';
-import { initAudioPreference, audioCueForCommand, playAudioCue, toggleAudio, audioIsEnabled, updateAmbientTileSound, updateDynamicMusic } from '../audio.js';
+import { initAudioPreference, audioCueForCommand, playAudioCue, toggleAudio, audioIsEnabled, getBusVolumes, setAudioEnabled, setAudioVolume, setBusVolume, updateAmbientTileSound, updateDynamicMusic } from '../audio.js';
 import { BUILDING_SPRITE_ORDER, approachFor, coverClause, createBoard, dawnStepFor, groundAStepWouldOpen, holdingLine, hostsReaching, hoverSummary, loadUnitSprites, musterGround, musterOnTile, plannedYieldLabel, reachersFor, stoodBeside, traceMovePath, UNIT_SPRITE_ORDER, visibleMarchAnchor, visibleThreats, warClock } from './board.js';
 
 const SAVE_KEY = 'olundar.deadwalker.prototype.save';
 const SAVE_SLOTS_KEY = 'olundar.deadwalker.prototype.saveSlots';
 const AUTOSAVE_KEY = 'olundar.deadwalker.autosave';
+const AUDIO_MIXER_KEY = 'olundar.audio.mixer';
 const BUILD_ORDER = ['farm', 'lumberCamp', 'mine', 'road', 'watchtower', 'wall', 'rallyBanner', 'barracks', 'archeryYard', 'stable', 'workshop', 'shrine', 'outpost'];
 const RESOURCE_ICONS = {
   food: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14V6M8 8c2.2-1.6 3.2-3.6 2.4-6-2.2.8-3.4 2.8-2.4 6M8 9C6 7.2 4.2 6.2 3 3c.2 3 2.2 4.8 5 6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
@@ -113,6 +114,7 @@ let ledgerPulse = new Set();
 let freshCompany = new Set();
 
 initAudioPreference();
+initAudioMixer();
 registerPwa();
 boot();
 loadUnitSprites().then((ready) => {
@@ -194,6 +196,7 @@ function boot() {
     }
   });
   document.querySelector('#dangerToggle')?.addEventListener('click', toggleDangerZone);
+  document.querySelector('#guideTop')?.addEventListener('click', openGuide);
   canvas.addEventListener('wheel', (event) => {
     if (!modal.hidden || !event.deltaY) return;
     event.preventDefault();
@@ -2322,6 +2325,11 @@ function onKey(event) {
     event.preventDefault();
     return;
   }
+  if (event.key === '?') {
+    openGuide();
+    event.preventDefault();
+    return;
+  }
   if (event.key === 'e' || event.key === 'E') requestEndTurn();
   else if (event.key === 'n' || event.key === 'N') selectNext();
   else if (event.key === 'Escape') {
@@ -2365,6 +2373,111 @@ function removeStorage(key) {
   } catch {
     return false;
   }
+}
+
+function initAudioMixer() {
+  try {
+    const raw = readStorage(AUDIO_MIXER_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return;
+    for (const id of ['master', 'music', 'ambient', 'sfx', 'ui']) {
+      if (Number.isFinite(Number(parsed[id]))) setBusVolume(id, Number(parsed[id]));
+    }
+  } catch {
+    // Ignore malformed saved mixer levels.
+  }
+}
+
+function saveAudioMixer() {
+  writeStorage(AUDIO_MIXER_KEY, JSON.stringify(getBusVolumes()));
+}
+
+function openGuide() {
+  dismissNotice();
+  activePointers.clear();
+  pinch = null;
+  pointer = null;
+  const vols = getBusVolumes();
+  const enabled = audioIsEnabled();
+  const rows = [
+    { id: 'master', label: 'Master', value: vols.master },
+    { id: 'music', label: 'Music', value: vols.music },
+    { id: 'ambient', label: 'Ambience', value: vols.ambient },
+    { id: 'sfx', label: 'Effects & UI', value: vols.sfx }
+  ];
+  modal.hidden = false;
+  modal.innerHTML = `
+    <form class="dialog" id="guideDialog">
+      <h2>War table guide</h2>
+      <section class="guide-sec">
+        <h3>Audio &amp; soundscape</h3>
+        <label class="trial-opt">
+          <input type="checkbox" id="guideAudioOn" ${enabled ? 'checked' : ''} />
+          <span><b>Sound enabled</b> <small class="muted">Command cues, terrain ambience &amp; war music</small></span>
+        </label>
+        <div class="mixer-grid">
+          ${rows.map((row) => `
+            <label class="mixer-row">
+              <span>${row.label}</span>
+              <input type="range" min="0" max="100" step="5" value="${row.value}" data-bus="${row.id}" aria-label="${row.label} volume" />
+              <output data-bus-out="${row.id}">${row.value}%</output>
+            </label>
+          `).join('')}
+        </div>
+      </section>
+      <section class="guide-sec">
+        <h3>Minimap legend</h3>
+        <div class="legend-grid">
+          <span class="legend-item"><span class="legend-swatch" style="background:#f0c866"></span>Olundar (ready)</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#8a7040"></span>Olundar (spent)</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#79b8e6"></span>Pact ally</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#d8c29a"></span>Neutral living</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#ff6b57"></span>Hostile living</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#9cf38a"></span>Deadwalkers</span>
+          <span class="legend-item"><span class="legend-swatch boss" style="background:#9cf38a"></span>Vorgath (boss)</span>
+          <span class="legend-item"><span class="legend-swatch ring"></span>March rally</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:rgba(216,48,38,0.55)"></span>Danger zone (!)</span>
+        </div>
+      </section>
+      <section class="guide-sec">
+        <h3>Controls &amp; shortcuts</h3>
+        <p class="guide-keys"><b>Touch:</b> 1st tap on foe previews strike, 2nd tap strikes · tap distant foe to inspect · two-finger pinch zooms · tap <kbd>!</kbd> for enemy reach.</p>
+        <p class="guide-keys"><b>Keys:</b> <kbd>N</kbd> next unit · <kbd>1–9</kbd> seats · <kbd>F</kbd> fortify · <kbd>T</kbd> danger zone · <kbd>E</kbd>×2 end turn · <kbd>Ctrl/Cmd+Z</kbd> undo · <kbd>Ctrl/Cmd+S</kbd> save · <kbd>?</kbd> guide.</p>
+      </section>
+      <div class="actions">
+        <button type="button" class="primary" data-close="1">Close</button>
+      </div>
+    </form>
+  `;
+  const toggleEl = modal.querySelector('#guideAudioOn');
+  toggleEl?.addEventListener('change', () => {
+    setAudioEnabled(toggleEl.checked);
+    syncSoundscape();
+    renderChrome();
+    if (audioIsEnabled()) playAudioCue('select');
+  });
+  modal.querySelectorAll('input[data-bus]').forEach((slider) => {
+    const bus = slider.dataset.bus;
+    const out = modal.querySelector(`output[data-bus-out="${bus}"]`);
+    const apply = () => {
+      const val = Number(slider.value);
+      if (bus === 'master') setAudioVolume(val);
+      else if (bus === 'sfx') {
+        setBusVolume('sfx', val);
+        setBusVolume('ui', val);
+      } else {
+        setBusVolume(bus, val);
+      }
+      if (out) out.textContent = `${val}%`;
+      saveAudioMixer();
+    };
+    slider.addEventListener('input', apply);
+    slider.addEventListener('change', () => {
+      apply();
+      if (audioIsEnabled()) playAudioCue('select');
+    });
+  });
 }
 
 function trialSaveSlotName(current) {
