@@ -31,12 +31,14 @@ import {
   missingCost,
   isEnemy,
   getAftermathMissions,
+  getChallengeLeaderboardExport,
   getCrisisCouncil,
   getDeadwalkerCampaign,
   getDiplomacyLedger,
   getEndTurnWarnings,
   getRallyForecast,
   getReadyOlundarUnits,
+  getSiegeOperations,
   olundarCompany,
   companySeat,
   comingCompanySeats,
@@ -722,18 +724,26 @@ function endingCard() {
   const done = recap.milestones.filter((item) => item.done).length;
   const cause = won ? victoryCause(state) : fallCause(state);
   const next = won ? [] : recap.nextSteps.slice(0, 2);
+  const challengeScoreVal = state.campaign?.challenge
+    ? getChallengeLeaderboardExport(state)?.leaderboard?.entries?.[0]?.score
+    : null;
+  const challengeScoreLine = challengeScoreVal != null
+    ? `<p class="note"><b>Weekly Challenge score:</b> ${escapeHtml(String(challengeScoreVal))}</p>`
+    : '';
   return `
     <section class="card ending ${won ? 'good' : 'danger'}">
       <h2>${won ? 'Olundar stands' : 'Olundar has fallen'} · turn ${escapeHtml(state.turn)}</h2>
       <p>${escapeHtml(recap.summary)}</p>
       ${cause ? `<p>${escapeHtml(cause)}</p>` : ''}
       ${record ? `<p class="record"><strong>${escapeHtml(record)}</strong></p>` : ''}
+      ${challengeScoreLine}
       <p class="muted">${done}/${recap.milestones.length} campaign goals met · ${recap.stats.map((item) => `${escapeHtml(item.label)} ${escapeHtml(item.value)}`).slice(1).join(' · ')}</p>
       ${next.length ? `<p class="note">Next time: ${next.map(escapeHtml).join(' ')}</p>` : ''}
       <div class="demand-actions">
         <button type="button" class="primary" data-cmd="play-again">Play again</button>
         <button type="button" data-cmd="open-new">New campaign</button>
         <button type="button" data-cmd="open-load">Load</button>
+        ${state.campaign?.challenge ? '<button type="button" data-cmd="export-score">Export score (.json)</button>' : ''}
       </div>
     </section>`;
 }
@@ -1117,7 +1127,66 @@ function councilTab() {
       </div>
     </section>` : ''}
     ${missions.visible ? missionCard(missions) : ''}
+    ${siegeOperationsCard()}
     ${campaignGoalsCard()}
+  `;
+}
+
+function locateButton(target) {
+  if (!target || !Number.isFinite(target.x) || !Number.isFinite(target.y)) return '';
+  return `<button type="button" class="locate-btn" data-cmd="locate" data-x="${Math.floor(target.x)}" data-y="${Math.floor(target.y)}" data-label="${escapeHtml(target.label || 'target')}">Locate</button>`;
+}
+
+function siegeTargetFor(opId) {
+  const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
+  const cx = city?.x ?? 7;
+  const cy = city?.y ?? 16;
+  if (opId === 'siege') {
+    const piece = state.units.find((unit) => unit.faction === 'olundar' && unit.type === 'onager')
+      || state.buildings.find((building) => building.faction === 'olundar' && building.type === 'workshop');
+    return piece ? { x: piece.x, y: piece.y, label: piece.name } : null;
+  }
+  if (opId === 'cleanse') {
+    const strongholds = state.buildings
+      .filter((building) => building.faction === 'dead' && ['bonePit', 'graveForge', 'necropolis'].includes(building.type) && isRevealed(state, building.x, building.y))
+      .sort((a, b) => (Math.abs(a.x - cx) + Math.abs(a.y - cy)) - (Math.abs(b.x - cx) + Math.abs(b.y - cy)));
+    return strongholds[0] ? { x: strongholds[0].x, y: strongholds[0].y, label: strongholds[0].name } : null;
+  }
+  if (opId === 'vorgath') {
+    const boss = state.units.find((unit) => unit.type === 'lichBoss' && isVisible(state, unit.x, unit.y));
+    return boss ? { x: boss.x, y: boss.y, label: boss.name } : null;
+  }
+  if (opId === 'portal') {
+    const portal = state.buildings.find((building) => building.type === 'portal' && isRevealed(state, building.x, building.y));
+    return portal ? { x: portal.x, y: portal.y, label: portal.name } : null;
+  }
+  return null;
+}
+
+function siegeOperationsCard() {
+  const siege = getSiegeOperations(state);
+  if (!siege.visible) return '';
+  const rows = siege.operations.map((op) => {
+    const target = !op.done ? siegeTargetFor(op.id) : null;
+    return `
+      <li class="${op.done ? 'done' : ''}">
+        <span class="goal-mark" aria-hidden="true">${op.done ? '✓' : '○'}</span>
+        <span>
+          <div class="card-head">
+            <span class="goal-title">${escapeHtml(op.label)}</span>
+            ${locateButton(target)}
+          </div>
+          <small class="goal-detail">${escapeHtml(op.detail)}</small>
+        </span>
+      </li>
+    `;
+  }).join('');
+  return `
+    <section class="card" id="siegeOps">
+      <h2>${escapeHtml(siege.title)} <small class="muted">(${siege.completed}/${siege.total})</small></h2>
+      <p class="muted">${escapeHtml(siege.summary)}</p>
+      <ul class="goal-list">${rows}</ul>
+    </section>
   `;
 }
 
@@ -1186,7 +1255,12 @@ function missionCard(missions) {
     <section class="card">
       <h2>${escapeHtml(missions.title)}</h2>
       <p>${escapeHtml(missions.summary)}</p>
-      ${missions.active.slice(0, 4).map((mission) => `<p><b>${escapeHtml(mission.name)}</b> ${escapeHtml(mission.target)}. ${escapeHtml(mission.route?.text || '')}</p>`).join('')}
+      ${missions.active.slice(0, 4).map((mission) => `
+        <div class="mission-row">
+          <p><b>${escapeHtml(mission.name)}</b> ${escapeHtml(mission.target)}. ${escapeHtml(mission.route?.text || '')}</p>
+          ${locateButton(Number.isFinite(mission.x) && Number.isFinite(mission.y) ? { x: mission.x, y: mission.y, label: mission.name } : null)}
+        </div>
+      `).join('')}
     </section>
   `;
 }
@@ -1199,6 +1273,9 @@ function diplomacyTab() {
       <p>${escapeHtml(ledger.summary)}</p>
     </section>
     ${ledger.entries.map((entry) => {
+      const cap = entry.discovered
+        ? state.buildings.find((building) => building.faction === entry.id && building.type === 'city' && isRevealed(state, building.x, building.y))
+        : null;
       const mem = entry.memory;
       const memLine = entry.discovered && mem && (mem.promises || mem.grievances)
         ? `<p class="note${mem.tone === 'danger' ? ' danger' : ''}">Oaths ${mem.promises} · Grievances ${mem.grievances} — ${escapeHtml(mem.summary)}</p>`
@@ -1234,7 +1311,10 @@ function diplomacyTab() {
         }).join('')}` : '';
       return `
       <section class="card">
-        <h2>${escapeHtml(entry.name)}</h2>
+        <div class="card-head">
+          <h2>${escapeHtml(entry.name)}</h2>
+          ${locateButton(cap ? { x: cap.x, y: cap.y, label: cap.name } : null)}
+        </div>
         <p class="muted">${escapeHtml(entry.posture.label)} · relation ${entry.relation}</p>
         <p>${escapeHtml(entry.discovered ? entry.advice : 'Not contacted yet.')}</p>
         ${memLine}
@@ -1342,10 +1422,38 @@ function onDockClick(event) {
     openLoad();
     return;
   }
+  if (cmd === 'locate') {
+    const x = Number(button.dataset.x);
+    const y = Number(button.dataset.y);
+    const label = button.dataset.label || 'target';
+    if (Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x < MAP_WIDTH && y >= 0 && y < MAP_HEIGHT) {
+      tab = 'field';
+      clearArmedStrike();
+      buildType = null;
+      endArmed = false;
+      board.focus(x, y);
+      playAudioCue('select');
+      notice(`Located ${label} (${x},${y}).`, 'info');
+      renderChrome();
+      paint();
+    }
+    return;
+  }
+  if (cmd === 'export-score') {
+    if (!state.campaign?.challenge) return;
+    const payload = getChallengeLeaderboardExport(state);
+    const score = payload?.leaderboard?.entries?.[0]?.score ?? 0;
+    const filename = `olundar-weekly-score-t${state.turn || 1}.json`;
+    const ok = downloadJsonFile(filename, JSON.stringify(payload, null, 2));
+    playAudioCue(ok ? 'save' : 'error');
+    notice(ok ? `Exported ${filename} (score ${score}).` : 'Could not export score.', ok ? 'good' : 'bad');
+    return;
+  }
   if (cmd === 'quick-strike') {
     const unit = state.units.find((item) => item.id === state.selectedUnitId && item.faction === 'olundar' && !item.hasActed);
     const kind = button.dataset.targetKind === 'building' ? 'building' : 'unit';
     const targetId = button.dataset.targetId;
+    buildType = null;
     if (unit && targetId) run(attackCommand(unit.id, targetId, kind));
     return;
   }
@@ -2326,13 +2434,9 @@ function clearAutosave(isTrial = false) {
   removeStorage(isTrial ? TRIAL_AUTOSAVE_KEY : AUTOSAVE_KEY);
 }
 
-function exportSlotFile(slot) {
+function downloadJsonFile(filename, text) {
   try {
-    const rawSlug = String(slot.name || 'save').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'save';
-    const slug = rawSlug.slice(0, 26).replace(/-+$/, '') || 'save';
-    const turn = Math.max(1, Math.floor(Number(slot.turn) || 1));
-    const filename = `olundar-${slug}-t${turn}.json`;
-    const blob = new Blob([slot.data], { type: 'application/json' });
+    const blob = new Blob([text], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -2341,10 +2445,18 @@ function exportSlotFile(slot) {
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return filename;
+    return true;
   } catch {
-    return '';
+    return false;
   }
+}
+
+function exportSlotFile(slot) {
+  const rawSlug = String(slot.name || 'save').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'save';
+  const slug = rawSlug.slice(0, 26).replace(/-+$/, '') || 'save';
+  const turn = Math.max(1, Math.floor(Number(slot.turn) || 1));
+  const filename = `olundar-${slug}-t${turn}.json`;
+  return downloadJsonFile(filename, slot.data) ? filename : '';
 }
 
 function loadSavedSnapshot(rawData, label) {

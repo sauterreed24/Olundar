@@ -507,6 +507,35 @@ button.primary, button.armed {
   color: var(--danger);
 }
 
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  margin-bottom: 0.25rem;
+}
+
+.card-head h2 { margin: 0; }
+
+.locate-btn {
+  flex: none;
+  font-family: var(--sans);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.22rem 0.5rem;
+  line-height: 1.2;
+}
+
+.mission-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.45rem;
+  margin: 0.35rem 0;
+}
+
+.mission-row p { margin: 0; font-size: 0.86rem; }
+
 .card {
   background: linear-gradient(180deg, rgba(255, 252, 246, 0.96), rgba(244, 232, 208, 0.96));
   border: 1px solid rgba(90, 58, 28, 0.2);
