@@ -2416,20 +2416,31 @@ check('Round 9 rich building cards, quick-strike strip, Siege Ops Locate, Weekly
   city.upgraded = 2;
   assert(trainingQueueLimit(city) === 5, 'Tier 3 training queue cap must be 5.');
   const legion = game.units.find((u) => u.faction === 'olundar' && u.type === 'legionary');
-  addUnit(game, 'boneThrall', 'dead', legion.x + 1, legion.y);
+  const knight = addUnit(game, 'graveKnight', 'dead', legion.x + 1, legion.y);
   updateVisibility(game);
   assert(attackOptionsFor(game, legion).length >= 1, 'attackOptionsFor must surface adjacent visible enemies.');
+  const meleeForecast = forecastUnitAttack(game, legion.id, knight.id);
+  assert(meleeForecast.ok && meleeForecast.counter > 0 && Number.isFinite(meleeForecast.attackerHp), 'forecastUnitAttack must report counter and attackerHp for melee counterblow previews.');
   game.turn = 12;
   assert(getSiegeOperations(game).visible, 'getSiegeOperations must become visible in midgame.');
   const challengeExport = getChallengeLeaderboardExport(game);
   assert(Number.isFinite(challengeExport?.leaderboard?.entries?.[0]?.score), 'getChallengeLeaderboardExport must expose leaderboard.entries[0].score.');
 
+  const audioEngineJs = readProjectFile('src/engine/audio.js');
+  assert(/function createMusicBed[\s\S]*?gain\.connect\(buses\.music\);/.test(audioEngineJs), 'createMusicBed must route exploration and tension music beds to buses.music.');
+
   const playJs = readProjectFile('src/play/main.js');
   assert(playJs.includes('upgradePreviewText(') && playJs.includes('Max tier (Tier 3)') && playJs.includes('trainingQueueLimit('), 'buildingCard must show yield, upgrade preview, queue cap, and Max tier status.');
-  assert(playJs.includes('strikeTargetsBlock(') && playJs.includes("cmd === 'quick-strike'"), 'unitCard must wire the In strike range quick-strike strip through Command.execute.');
-  assert(playJs.includes("id === 'people'") && playJs.includes('siegeOperationsCard()') && playJs.includes("cmd === 'locate'"), 'People chip focus, Siege Operations card, and Locate buttons must be wired.');
+  assert(/function formatYieldLine[\s\S]*?'morale'/.test(playJs) && /function upgradePreviewText[\s\S]*?'morale'/.test(playJs), 'Building yields and upgrade previews must include Sun Shrine morale.');
+  assert(playJs.includes('strikeTargetsBlock(') && playJs.includes('forecast.counter') && !playJs.includes('forecast.counterDamage') && playJs.includes("cmd === 'quick-strike'"), 'unitCard quick-strike strip must read forecast.counter/attackerHp and guard fatal/reforms attacks.');
+  assert(playJs.includes("id === 'people'") && playJs.includes('siegeOperationsCard()') && playJs.includes("cmd === 'locate'") && playJs.includes("kind: 'mark'"), 'People chip focus, Siege Operations card, and Locate map ping must be wired.');
+  assert(!/<span>\s*<div class="card-head">/.test(playJs), 'siegeOperationsCard must not nest block <div> inside inline <span>.');
   assert(playJs.includes("cmd === 'export-score'") && playJs.includes('leaderboard?.entries?.[0]?.score'), 'Weekly Challenge ending score readout and export must read leaderboard.entries[0].score.');
-  assert(playJs.includes('openGuide') && playJs.includes('AUDIO_MIXER_KEY') && playJs.includes('setBusVolume('), 'Guide modal and persisted Audio Mixer must be wired.');
+  assert(playJs.includes('openGuide') && playJs.includes('AUDIO_MIXER_KEY') && playJs.includes('step="1"') && playJs.includes("typeof parsed[id] === 'number'") && playJs.includes('Barrow raid'), 'Guide modal and persisted Audio Mixer must use step=1, strict numeric parsing, and include Barrow raid legend.');
+  assert(playJs.includes('revealedBuilding'), 'actOnTile must allow inspecting revealed non-Olundaran buildings (e.g. Bone Portal and strongholds).');
+
+  const css = readProjectFile('src/play/play.css');
+  assert(css.includes('.dialog label.mixer-row'), 'Mixer rows must qualify .dialog label.mixer-row so .dialog label does not override spacing.');
 
   const html = readProjectFile('index.html');
   assert(html.includes('id="guideTop"'), 'index.html must include the #guideTop map control button.');

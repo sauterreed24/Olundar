@@ -266,7 +266,7 @@ export function stoodBeside(state, building) {
 }
 
 export function reachersFor(state, building) {
-  if (!building) return [];
+  if (!building || building.faction !== 'olundar') return [];
   const spots = new Set([key(building.x, building.y)]);
   for (const next of neighbors4(building.x, building.y)) spots.add(key(next.x, next.y));
   return olundarCompany(state).filter((unit) => {
@@ -1247,7 +1247,7 @@ function minimapBox(canvasWidth, frame) {
 
 function sharesYield(state, selected, other) {
   if (!selected || !other || other.id === selected.id) return false;
-  if (other.faction !== 'olundar' || other.turnsLeft > 0 || other.type === 'road') return false;
+  if (selected.faction !== 'olundar' || other.faction !== 'olundar' || other.turnsLeft > 0 || other.type === 'road') return false;
   const ours = incomeForBuilding(state, selected);
   const theirs = incomeForBuilding(state, other);
   return Object.keys(ours).some((key) => (ours[key] || 0) > 0 && (theirs[key] || 0) > 0);
@@ -3170,7 +3170,7 @@ export function traceMovePath(field, origin, x, y) {
 }
 
 export function approachFor(state, unit, building) {
-  if (!unit || !building || unit.faction !== 'olundar') return null;
+  if (!unit || !building || unit.faction !== 'olundar' || building.faction !== 'olundar') return null;
   const approach = approachFromField(movementField(state, unit), unit, building);
   if (!approach || (!canStillMove(unit) && approach.cost > 0)) return null;
   return approach;

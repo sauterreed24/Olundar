@@ -536,23 +536,26 @@ function holdingsFor(id) {
 function openHolding(id) {
   if (!id) return;
   if (id === 'people') {
-    const housing = state.buildings
-      .filter((building) => building.faction === 'olundar' && building.turnsLeft <= 0 && (building.type === 'city' || building.type === 'outpost'))
-      .sort((a, b) => (a.type === 'city' ? -1 : 1) - (b.type === 'city' ? -1 : 1) || a.y - b.y || a.x - b.x);
-    if (!housing.length) return;
-    const index = housing.findIndex((building) => building.id === state.selectedBuildingId);
-    const next = housing[(index + 1) % housing.length];
-    state.selectedBuildingId = next.id;
+    const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city' && building.turnsLeft <= 0);
+    if (!city) return;
+    state.selectedBuildingId = city.id;
     state.selectedUnitId = null;
     tab = 'field';
     clearArmedStrike();
     buildType = null;
     endArmed = false;
-    board.ensureVisible(next.x, next.y);
+    board.ensureVisible(city.x, city.y);
+    board.play({ kind: 'mark', x: city.x, y: city.y, duration: 750 });
     playAudioCue('select');
     const player = state.factions.olundar;
     const tight = player.population >= player.housing - 6;
-    notice(tight ? `${next.name} — housing tight (${player.population}/${player.housing}); upgrade Olundar Prime for +10.` : `${next.name} (${player.population}/${player.housing} people).`, 'info');
+    const canUpgrade = (city.upgraded || 0) < 2;
+    const msg = tight
+      ? (canUpgrade
+        ? `${city.name} — housing tight (${player.population}/${player.housing}); upgrade Olundar Prime for +10.`
+        : `${city.name} at max tier (${player.population}/${player.housing} people).`)
+      : `${city.name} (${player.population}/${player.housing} people).`;
+    notice(msg, 'info');
     renderChrome();
     paint();
     return;
@@ -731,7 +734,7 @@ function endingCard() {
     ? getChallengeLeaderboardExport(state)?.leaderboard?.entries?.[0]?.score
     : null;
   const challengeScoreLine = challengeScoreVal != null
-    ? `<p class="note"><b>Weekly Challenge score:</b> ${escapeHtml(String(challengeScoreVal))}</p>`
+    ? `<p class="note"><b>Weekly Challenge score:</b> ${escapeHtml(String(challengeScoreVal))}${isTrialGame(state) ? ' <small class="muted">(Trial · unranked)</small>' : ''}</p>`
     : '';
   return `
     <section class="card ending ${won ? 'good' : 'danger'}">
@@ -853,6 +856,10 @@ function unitCard(unit) {
 function strikeTargetsBlock(unit) {
   const options = attackOptionsFor(state, unit);
   if (!options.length) return '';
+  const nameCounts = new Map();
+  for (const opt of options) {
+    nameCounts.set(opt.ref.name, (nameCounts.get(opt.ref.name) || 0) + 1);
+  }
   const rows = options.map((opt) => {
     const forecast = opt.kind === 'unit'
       ? forecastUnitAttack(state, unit.id, opt.ref.id)
@@ -864,36 +871,47 @@ function strikeTargetsBlock(unit) {
         ? (opt.kind === 'unit' ? 'kills' : 'falls')
         : `−${forecast.damage}`;
     const hpAfter = Math.max(0, (opt.ref.hp || 0) - (forecast.damage || 0));
+    const counterDmg = opt.kind === 'unit' ? (forecast.counter || 0) : 0;
+    const attackerLethal = counterDmg > 0 && counterDmg >= (forecast.attackerHp ?? unit.hp);
     const counter = forecast.portalReforms
       ? 'Vorgath lives — portal reforms on hit'
-      : forecast.counterDamage > 0
-        ? (forecast.attackerLethal ? `fatal counter −${forecast.counterDamage}` : `takes ${forecast.counterDamage} back`)
+      : counterDmg > 0
+        ? (attackerLethal ? `FATAL counter −${counterDmg}` : `takes ${counterDmg} back`)
         : 'no counterblow';
     const hint = forecast.portalReforms
       ? counter
       : `HP ${opt.ref.hp}→${hpAfter} · ${counter}`;
+    const label = (nameCounts.get(opt.ref.name) || 0) > 1
+      ? `${opt.ref.name} (${opt.ref.x},${opt.ref.y})`
+      : opt.ref.name;
+    const danger = Boolean(attackerLethal || forecast.portalReforms);
+    const armed = Boolean(armedStrike && armedStrike.unitId === unit.id && armedStrike.targetType === opt.kind && armedStrike.targetId === opt.ref.id);
     return {
       kind: opt.kind,
       id: opt.ref.id,
-      name: opt.ref.name,
+      label,
       tag,
       hint,
       lethal: Boolean(forecast.lethal && !forecast.portalReforms),
-      danger: Boolean(forecast.attackerLethal || forecast.portalReforms),
+      danger,
+      armed,
       damage: forecast.damage || 0
     };
-  }).filter(Boolean).sort((a, b) => Number(b.lethal) - Number(a.lethal) || (a.kind === 'unit' ? -1 : 1) - (b.kind === 'unit' ? -1 : 1) || b.damage - a.damage);
+  }).filter(Boolean).sort((a, b) => Number(b.lethal && !b.danger) - Number(a.lethal && !a.danger) || Number(a.danger) - Number(b.danger) || (a.kind === 'unit' ? -1 : 1) - (b.kind === 'unit' ? -1 : 1) || b.damage - a.damage);
   if (!rows.length) return '';
   return `
     <div class="strike-strip">
       <p class="strike-title">In strike range</p>
       <div class="choice-list">
-        ${rows.map((row) => `
+        ${rows.map((row) => {
+          const btnCls = row.danger ? (row.armed ? 'armed' : '') : (row.lethal ? 'primary' : 'armed');
+          const prefix = row.danger && row.armed ? 'Confirm strike' : 'Strike';
+          return `
           <div class="choice-row">
-            <button type="button" class="${row.lethal ? 'primary' : 'armed'}" data-cmd="quick-strike" data-target-kind="${row.kind}" data-target-id="${escapeHtml(row.id)}">Strike ${escapeHtml(row.name)} · ${escapeHtml(row.tag)}</button>
+            <button type="button"${btnCls ? ` class="${btnCls}"` : ''} data-cmd="quick-strike" data-target-kind="${row.kind}" data-target-id="${escapeHtml(row.id)}" data-danger="${row.danger ? '1' : ''}">${prefix} ${escapeHtml(row.label)} · ${escapeHtml(row.tag)}</button>
             <small class="choice-hint${row.danger ? ' bad' : ''}">${escapeHtml(row.hint)}</small>
-          </div>
-        `).join('')}
+          </div>`;
+        }).join('')}
       </div>
     </div>
   `;
@@ -963,7 +981,7 @@ function stepUp() {
 
 function formatYieldLine(income) {
   const parts = [];
-  for (const key of ['food', 'wood', 'stone', 'iron', 'gold', 'influence']) {
+  for (const key of ['food', 'wood', 'stone', 'iron', 'gold', 'influence', 'morale']) {
     const amount = income?.[key] || 0;
     if (amount > 0) parts.push(`+${amount} ${key}`);
   }
@@ -978,7 +996,7 @@ function upgradePreviewText(building) {
   const nowIncome = incomeForBuilding(state, building);
   const nextIncome = incomeForBuilding(state, { ...building, upgraded: nextLevel });
   const yieldDiff = {};
-  for (const key of ['food', 'wood', 'stone', 'iron', 'gold', 'influence']) {
+  for (const key of ['food', 'wood', 'stone', 'iron', 'gold', 'influence', 'morale']) {
     const diff = (nextIncome[key] || 0) - (nowIncome[key] || 0);
     if (diff > 0) yieldDiff[key] = diff;
   }
@@ -1039,17 +1057,17 @@ function buildingCard(building) {
       <p>${escapeHtml(def.text)}</p>
       ${yieldText ? `<p class="note"><b>Yields:</b> ${escapeHtml(yieldText)} / turn.</p>` : ''}
       ${intel}
-      ${workMeter(building, def)}
-      ${building.turnsLeft > 0 ? `<p class="note">Finishes in ${building.turnsLeft} turn${building.turnsLeft === 1 ? '' : 's'}.</p>` : ''}
+      ${mine ? workMeter(building, def) : ''}
+      ${mine && building.turnsLeft > 0 ? `<p class="note">Finishes in ${building.turnsLeft} turn${building.turnsLeft === 1 ? '' : 's'}.</p>` : ''}
       ${queueFull && ready ? `<p class="note">Training queue full (${building.queue.length}/${queueCap}).</p>` : ''}
-      ${(building.queue || []).map((entry) => {
+      ${mine ? (building.queue || []).map((entry) => {
         const trainee = UNIT_TYPES[entry.unitType];
         const name = trainee?.name || 'A company';
         const bite = upkeepPhrase(trainee);
         const wait = `${name} musters in ${entry.turnsLeft} turn${entry.turnsLeft === 1 ? '' : 's'}.`;
         const line = bite ? `${wait} ${bite[0].toUpperCase()}${bite.slice(1)}.` : wait;
         return `<p class="note">${escapeHtml(line)}</p>`;
-      }).join('')}
+      }).join('') : ''}
       <div class="actions">
         ${trains}
         ${upgradeBlock}
@@ -1174,13 +1192,13 @@ function siegeOperationsCard() {
     return `
       <li class="${op.done ? 'done' : ''}">
         <span class="goal-mark" aria-hidden="true">${op.done ? '✓' : '○'}</span>
-        <span>
+        <div>
           <div class="card-head">
             <span class="goal-title">${escapeHtml(op.label)}</span>
             ${locateButton(target)}
           </div>
           <small class="goal-detail">${escapeHtml(op.detail)}</small>
-        </span>
+        </div>
       </li>
     `;
   }).join('');
@@ -1426,8 +1444,10 @@ function onDockClick(event) {
     return;
   }
   if (cmd === 'locate') {
-    const x = Number(button.dataset.x);
-    const y = Number(button.dataset.y);
+    const rawX = button.dataset.x;
+    const rawY = button.dataset.y;
+    const x = rawX !== '' && rawX != null ? Number(rawX) : NaN;
+    const y = rawY !== '' && rawY != null ? Number(rawY) : NaN;
     const label = button.dataset.label || 'target';
     if (Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x < MAP_WIDTH && y >= 0 && y < MAP_HEIGHT) {
       tab = 'field';
@@ -1435,6 +1455,7 @@ function onDockClick(event) {
       buildType = null;
       endArmed = false;
       board.focus(x, y);
+      board.play({ kind: 'mark', x, y, duration: 850 });
       playAudioCue('select');
       notice(`Located ${label} (${x},${y}).`, 'info');
       renderChrome();
@@ -1444,12 +1465,16 @@ function onDockClick(event) {
   }
   if (cmd === 'export-score') {
     if (!state.campaign?.challenge) return;
-    const payload = getChallengeLeaderboardExport(state);
+    const basePayload = getChallengeLeaderboardExport(state);
+    const trialRun = isTrialGame(state);
+    const payload = trialRun
+      ? { ...basePayload, eligible: false, trials: activeTrials(state) }
+      : basePayload;
     const score = payload?.leaderboard?.entries?.[0]?.score ?? 0;
     const filename = `olundar-weekly-score-t${state.turn || 1}.json`;
     const ok = downloadJsonFile(filename, JSON.stringify(payload, null, 2));
     playAudioCue(ok ? 'save' : 'error');
-    notice(ok ? `Exported ${filename} (score ${score}).` : 'Could not export score.', ok ? 'good' : 'bad');
+    notice(ok ? `Exported ${filename} (score ${score}${trialRun ? ', trial unranked' : ''}).` : 'Could not export score.', ok ? 'good' : 'bad');
     return;
   }
   if (cmd === 'quick-strike') {
@@ -1457,7 +1482,26 @@ function onDockClick(event) {
     const kind = button.dataset.targetKind === 'building' ? 'building' : 'unit';
     const targetId = button.dataset.targetId;
     buildType = null;
-    if (unit && targetId) run(attackCommand(unit.id, targetId, kind));
+    if (!unit || !targetId) return;
+    if (button.dataset.danger === '1') {
+      const same = armedStrike && armedStrike.unitId === unit.id && armedStrike.targetType === kind && armedStrike.targetId === targetId;
+      if (!same) {
+        const target = kind === 'unit'
+          ? state.units.find((item) => item.id === targetId)
+          : state.buildings.find((item) => item.id === targetId);
+        if (target) {
+          armedStrike = { unitId: unit.id, targetType: kind, targetId, x: target.x, y: target.y };
+          hover = { x: target.x, y: target.y };
+          board.ensureVisible(target.x, target.y);
+          playAudioCue('warning');
+          notice('Dangerous strike — tap Confirm strike to proceed.', 'bad');
+          renderDock();
+          paint();
+        }
+        return;
+      }
+    }
+    run(attackCommand(unit.id, targetId, kind));
     return;
   }
   if (cmd === 'fortify') fortifySelected();
@@ -1686,6 +1730,25 @@ function actOnTile(tile, pointerType = 'mouse') {
   }
   if (selected && canStillMove(selected) && board.movementField().has(`${tile.x},${tile.y}`)) {
     run(moveCommand(selected.id, tile.x, tile.y));
+    return;
+  }
+  const revealedBuilding = isRevealed(state, tile.x, tile.y)
+    ? state.buildings.find((building) => building.x === tile.x && building.y === tile.y && building.type !== 'road')
+    : null;
+  if (!visibleUnit && revealedBuilding) {
+    state.selectedBuildingId = revealedBuilding.id;
+    state.selectedUnitId = null;
+    hover = { x: tile.x, y: tile.y };
+    touchInspect = pointerType === 'touch';
+    tab = 'field';
+    buildType = null;
+    playAudioCue('select');
+    board.ensureVisible(revealedBuilding.x, revealedBuilding.y);
+    renderChrome();
+    paint();
+    if (selected && !selected.hasActed && isEnemy(state, 'olundar', revealedBuilding.faction)) {
+      notice('Out of reach — inspecting target.', 'info');
+    }
     return;
   }
   if (visibleUnit || visibleBuilding) {
@@ -2382,7 +2445,7 @@ function initAudioMixer() {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return;
     for (const id of ['master', 'music', 'ambient', 'sfx', 'ui']) {
-      if (Number.isFinite(Number(parsed[id]))) setBusVolume(id, Number(parsed[id]));
+      if (typeof parsed[id] === 'number' && Number.isFinite(parsed[id])) setBusVolume(id, parsed[id]);
     }
   } catch {
     // Ignore malformed saved mixer levels.
@@ -2420,7 +2483,7 @@ function openGuide() {
           ${rows.map((row) => `
             <label class="mixer-row">
               <span>${row.label}</span>
-              <input type="range" min="0" max="100" step="5" value="${row.value}" data-bus="${row.id}" aria-label="${row.label} volume" />
+              <input type="range" min="0" max="100" step="1" value="${row.value}" data-bus="${row.id}" aria-label="${row.label} volume" />
               <output data-bus-out="${row.id}">${row.value}%</output>
             </label>
           `).join('')}
@@ -2437,6 +2500,7 @@ function openGuide() {
           <span class="legend-item"><span class="legend-swatch" style="background:#9cf38a"></span>Deadwalkers</span>
           <span class="legend-item"><span class="legend-swatch boss" style="background:#9cf38a"></span>Vorgath (boss)</span>
           <span class="legend-item"><span class="legend-swatch ring"></span>March rally</span>
+          <span class="legend-item"><span class="legend-swatch ring" style="border-color:#b9f27c"></span>Barrow raid</span>
           <span class="legend-item"><span class="legend-swatch" style="background:rgba(216,48,38,0.55)"></span>Danger zone (!)</span>
         </div>
       </section>
@@ -2770,6 +2834,10 @@ function openNewGame() {
     form.elements.difficulty.disabled = locked;
     form.elements.map.disabled = locked;
     form.elements.seed.disabled = locked;
+    form.querySelectorAll('input[name="trial"]').forEach((box) => {
+      box.disabled = locked;
+      if (locked) box.checked = false;
+    });
     if (locked) {
       form.elements.difficulty.value = picked.difficultyId || 'legion';
       form.elements.map.value = 'scenario';
@@ -2784,9 +2852,9 @@ function openNewGame() {
     if (scenarioBrief) scenarioBrief.textContent = picked.text || '';
     if (difficultyBrief) {
       const diffText = DIFFICULTY_PRESETS[difficultyId]?.text || '';
-      difficultyBrief.textContent = picked.challenge ? `${diffText} (Locked for the weekly challenge.)` : diffText;
+      difficultyBrief.textContent = picked.challenge ? `${diffText} (Locked for the weekly challenge — standard rules.)` : diffText;
     }
-    if (recordEl) recordEl.textContent = standingRecordText(scenarioId, difficultyId, data.getAll('trial'));
+    if (recordEl) recordEl.textContent = standingRecordText(scenarioId, difficultyId, picked.challenge ? [] : data.getAll('trial'));
   };
   form.elements.scenario.addEventListener('change', () => {
     const picked = SCENARIOS[form.elements.scenario.value];

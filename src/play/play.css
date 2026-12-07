@@ -1084,7 +1084,7 @@ button.primary, button.armed {
   gap: 0.32rem;
 }
 
-.mixer-row {
+.dialog label.mixer-row {
   display: grid;
   grid-template-columns: 5.8rem minmax(0, 1fr) 2.5rem;
   align-items: center;
