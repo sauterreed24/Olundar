@@ -57,19 +57,23 @@ Add `--quick` for the 5 scorecard pairs (~50 s at n=10), `--set hold` for held-o
 - Don't publish, deploy, or add monetization.
 
 ## Scorecard (Standard unless noted; n=20 per cell; tune / held-out seeds; Trials OFF)
-| Check | Target | Baseline 647a926 | Round 8 end | Round 9 end (UI/audio/board round; rules unchanged) | Round 10 end | Round 11 end |
-|---|---|---|---|---|---|---|
-| Skill gap: skilled − novice win rate | ≥ 50 pp | 90 / 90 pp | 95 / 90 pp ✅ | 95 / 90 pp ✅ (`n=20`; `90%` verified `--quick --n 10`) | 100 / 100 pp ✅ | 95 / 95 pp ✅ |
-| Fairness: skilled loss rate, Chronicle | ≤ 10% | 0 / 0% | 0 / 0% ✅ | 0 / 0% ✅ | 0 / 0% ✅ | 0 / 0% ✅ |
-| Fairness: skilled loss rate, Standard | ≤ 10% | 5 / 10% | 5 / 10% ✅ | 5 / 10% ✅ | 0 / 0% ✅ | 5 / 5% ✅ |
-| Challenge: skilled win rate, Hollow Crown | 30–85% | 90 / 95% | 95 / 95% ❌ | 95 / 95% ❌ (see Trial `court`) | **70 / 65% ✅** | 75 / 75% ✅ |
-| Pacing: first strike (novice), median turn | ≤ 8 | 6 / 6 | 6 / 6 ✅ | 6 / 6 ✅ | 6 / 6 ✅ | 6 / 6 ✅ |
-| Pacing: skilled win turn, median | 50–110 | 85 / 83 | 67 / 64 ✅ | 67 / 64 ✅ | 64 / 62 ✅ | 70 / 71 ✅ |
-| Tension: skilled wins with a close call | 15–60% | 11 / 0% | 5 / 0% ❌ | 5 / 0% ❌ (see Trial `raiders`) | 0 / 0% ❌ | **32 / 32% ✅** |
-| Readability: strikes from unseen attackers | ≤ 35% | 13 / 11% | 11 / 12% ✅ | 11 / 12% ✅ | 12 / 13% ✅ | 15 / 13% ✅ |
-| Advice works: guided novice has a mine by turn 30 | ≥ 80% | 0 / 0% | 95 / 95% ✅ | 95 / 95% ✅ | 95 / 90% ✅ | 100 / 80% ✅ |
-| Responsiveness: worst End Turn in Node | ≤ 60 ms | 1409 / 3406 ms | 43.0 / 38.4 ms ✅ | 43.0 / 38.4 ms ✅ (`56.7 ms` solo `--quick --n 10`) | 22.7 / 21.6 ms ✅ | 34.8 / 40.7 ms ✅ |
-| Desktop 1280px & phone layout + touch/autosave/goals/guide/mixer/Locate/Trials UI (Chromium suites + `quality:check`) | all pass | dialogs unclickable; 4/8 phone, 6/8 desktop | 13/13 ✅ (70/70 quality checks) | **13/13 ✅** (71/71 quality checks; rich building cards + enemy/Portal inspect, unitCard quick-strike with counterblow + fatal confirm, Siege Ops & Diplomacy Locate with ping, Weekly Challenge score export + Trial lock, `?` Guide & Audio Mixer + fixed music bus routing) | 14/14 ✅ (78/78 quality checks) | 14/14 ✅ (82/82 quality checks) |
+| Check | Target | Baseline 647a926 | Round 8 end | Round 9 end (UI/audio/board round; rules unchanged) | Round 10 end | Round 11 end | Round 12 end |
+|---|---|---|---|---|---|---|---|
+| Skill gap: skilled − novice win rate | ≥ 50 pp | 90 / 90 pp | 95 / 90 pp ✅ | 95 / 90 pp ✅ (`n=20`; `90%` verified `--quick --n 10`) | 100 / 100 pp ✅ | 95 / 95 pp ✅ | 95 / 95 pp ✅ |
+| Fairness: skilled loss rate, Chronicle | ≤ 10% | 0 / 0% | 0 / 0% ✅ | 0 / 0% ✅ | 0 / 0% ✅ | 0 / 0% ✅ | 0 / 0% ✅ |
+| Fairness: skilled loss rate, Standard | ≤ 10% | 5 / 10% | 5 / 10% ✅ | 5 / 10% ✅ | 0 / 0% ✅ | 5 / 5% ✅ | 5 / 5% ✅ |
+| Challenge: skilled win rate, Hollow Crown | 30–85% | 90 / 95% | 95 / 95% ❌ | 95 / 95% ❌ (see Trial `court`) | **70 / 65% ✅** | 75 / 75% ✅ | 75 / 75% ✅ |
+| Pacing: first strike (novice), median turn | ≤ 8 | 6 / 6 | 6 / 6 ✅ | 6 / 6 ✅ | 6 / 6 ✅ | 6 / 6 ✅ | 6 / 6 ✅ |
+| Pacing: skilled win turn, median | 50–110 | 85 / 83 | 67 / 64 ✅ | 67 / 64 ✅ | 64 / 62 ✅ | 70 / 71 ✅ | 70 / 71 ✅ |
+| Tension: skilled wins with a close call | 15–60% | 11 / 0% | 5 / 0% ❌ | 5 / 0% ❌ (see Trial `raiders`) | 0 / 0% ❌ | **32 / 32% ✅** | 32 / 32% ✅ |
+| Readability: strikes from unseen attackers | ≤ 35% | 13 / 11% | 11 / 12% ✅ | 11 / 12% ✅ | 12 / 13% ✅ | 15 / 13% ✅ | 15 / 13% ✅ |
+| Advice works: guided novice has a mine by turn 30 | ≥ 80% | 0 / 0% | 95 / 95% ✅ | 95 / 95% ✅ | 95 / 90% ✅ | 100 / 80% ✅ | 85% ✅ / 70% ❌ |
+| Advice wins wars: guided novice win rate | ≥ 25% | – | – | – | – | – | 90 / 75% ✅ |
+| Advice is safe: guided novice loss rate | ≤ 20% | – | – | – | – | – | 5 / 10% ✅ |
+| Responsiveness: worst End Turn in Node | ≤ 60 ms | 1409 / 3406 ms | 43.0 / 38.4 ms ✅ | 43.0 / 38.4 ms ✅ (`56.7 ms` solo `--quick --n 10`) | 22.7 / 21.6 ms ✅ | 34.8 / 40.7 ms ✅ | 48.2 / 44.5 ms ✅ (now counts standing orders; two runs at once) |
+| Desktop 1280px & phone layout + touch/autosave/goals/guide/mixer/Locate/Trials UI (Chromium suites + `quality:check`) | all pass | dialogs unclickable; 4/8 phone, 6/8 desktop | 13/13 ✅ (70/70 quality checks) | **13/13 ✅** (71/71 quality checks; rich building cards + enemy/Portal inspect, unitCard quick-strike with counterblow + fatal confirm, Siege Ops & Diplomacy Locate with ping, Weekly Challenge score export + Trial lock, `?` Guide & Audio Mixer + fixed music bus routing) | 14/14 ✅ (78/78 quality checks) | 14/14 ✅ (82/82 quality checks) | 15/15 ✅ (85/85 quality checks) |
+
+In Round 12 only the `guided` bot changed. It now follows the War Plan, so its rows are not like-for-like with earlier rounds, when it won 0% on Standard. The `novice` bot fights the same way without the plan and still wins 0%.
 
 Round 11 bots keep a small home guard and raise two towers, so compare its column with care.
 
@@ -80,8 +84,8 @@ Round 9 changed only `index.html`, `src/engine/audio.js`, `src/play/*`, `sw.js`,
 Checks for a human (bots can't judge these): how the rich building cards & Bone Portal inspection, `In strike range` quick-strike buttons, one-tap `Locate` map jumps, `?` War Table Guide & Audio Mixer sliders, Weekly Challenge score export, and the 3 open Trials (`court`, `raiders`, `coffers`) feel on a real phone.
 
 ## Backlog (top first)
-1. **Iron on far-ore maps:** in about one Standard map in five, the plan's engineers have
-   no mine by turn 30 (78% of 60 fresh seeds made it). The ore lies two outposts away
+1. **Iron on far-ore maps:** the held-out scorecard misses its iron target (70% against 80%), and
+   73% of 60 fresh Standard seeds had a mine by turn 30. The ore lies two outposts away
    and the dead hold the road, which engineers will not enter. An escort step may help.
 2. **Danger zone, last sliver:** in full bot games about 2 strikes in 900 still land
    outside it, probably where ground opens up during the night.
