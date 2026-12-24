@@ -21,6 +21,7 @@ import {
 } from '../rules.js';
 import { chooseLaurel } from '../laurels.js';
 import { armyMarch, setStandingOrder } from '../orders.js';
+import { followWarPlan } from '../plan.js';
 import { serializeState, deserializeState } from '../rules.js';
 
 const MAX_HISTORY = 64;
@@ -170,6 +171,8 @@ export class Command {
         return setStandingOrder(state, payload.unitId, payload.order);
       case 'armyMarch':
         return armyMarch(state, payload.unitId, payload.x, payload.y);
+      case 'followPlan':
+        return followWarPlan(state);
       default:
         return { ok: false, reason: `Unknown command type: ${type}` };
     }
@@ -239,6 +242,11 @@ export function standingOrderCommand(unitId, order) {
 
 export function armyMarchCommand(unitId, x, y) {
   return new Command('armyMarch', { unitId, x, y }, 'Army march');
+}
+
+// The War Plan's button: one step of the plan, whatever that step is now.
+export function followPlanCommand() {
+  return new Command('followPlan', {}, 'Follow the war plan');
 }
 
 let sharedHistory = null;

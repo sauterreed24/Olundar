@@ -259,6 +259,22 @@ Killing Vorgath is the turning point of the war, and it starts a race:
 
 Until Round 11 the dead simply gave up when Vorgath fell, which left about twenty turns of walking with nothing at stake. The council warns the player to leave a guard before the duel, and again on the turn he falls. Saves made after Vorgath's death under the old rules keep the old, quiet ending.
 
+## The War Plan
+
+A newcomer should always be able to answer "what now?" without being told how to fight. The War Plan (`src/plan.js`) gives the war one goal at a time:
+
+1. **Build the realm:** two farms, an Archery Yard, a mine.
+2. **Raise the host:** enough fit companies to march and still leave three at home (9 on Chronicle, 12 on Standard, 13 on Legion, 14 on Hollow Crown).
+3. **March** on the nearest deadwork Olundar knows of, or toward the edge of the known land if it knows none.
+4. **Fell Vorgath,** then **break the Bone Portal.** If too few companies are left afield, the plan calls them home first.
+
+Rules it keeps:
+
+- It reads only what the player can see, and it stores nothing. It fits the board however the player got there, including in old saves.
+- Its button takes exactly the step it names, through the ordinary rules, and one Undo takes it back.
+- Work at home never waits for the campaign, and the march never leaves while the dead are in the valley.
+- It does not fight. Positioning, focus fire, war arts, and counterblows stay with the player, which is why a careful player still wins around turn 70 on Standard, and one who only follows the plan around turn 115 to 135.
+
 ## Win and loss
 
 ### Win

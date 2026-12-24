@@ -37,6 +37,7 @@ import {
   unitRank
 } from '../rules.js';
 import { knownGround, movementField, planMarch } from '../orders.js';
+import { getWarPlan } from '../plan.js';
 
 const TERRAIN_INK = {
   plains: ['#b7c85a', '#e4f0a4', '#6f8a2e'],
@@ -519,7 +520,7 @@ export function createBoard(canvas) {
     return view.road;
   }
 
-  function paint(state, { hover = null, selectedUnitId = null, selectedBuildingId = null, buildType = null, showDanger = false, art = null } = {}) {
+  function paint(state, { hover = null, selectedUnitId = null, selectedBuildingId = null, buildType = null, showDanger = false, art = null, showPlan = true } = {}) {
     const frame = layout();
     const selectedUnit = state.units.find((unit) => unit.id === selectedUnitId) || null;
     const field = buildType ? new Map() : ensureField(state, selectedUnit);
@@ -535,7 +536,7 @@ export function createBoard(canvas) {
     noteIdle(Boolean(selectedUnit && !selectedUnit.hasActed));
     const started = clock();
     const road = ensureRoad(state, selectedUnit, hover, revealed, Boolean(buildType || art));
-    paintPieces(canvas, state, frame, { hover, selectedUnit, selectedBuildingId, field, sites, buildType, danger, road, art });
+    paintPieces(canvas, state, frame, { hover, selectedUnit, selectedBuildingId, field, sites, buildType, danger, road, art, showPlan });
     const ctx = canvas.getContext('2d');
     const route = hover && selectedUnit && field.has(`${hover.x},${hover.y}`)
       ? traceMovePath(field, selectedUnit, hover.x, hover.y)
@@ -956,7 +957,7 @@ function paintTerrain(surface, state, frame) {
   paintVignette(ctx);
 }
 
-function paintPieces(surface, state, frame, { hover, selectedUnit, selectedBuildingId, field, sites, buildType, danger = null, road = null, art = null }) {
+function paintPieces(surface, state, frame, { hover, selectedUnit, selectedBuildingId, field, sites, buildType, danger = null, road = null, art = null, showPlan = true }) {
   const ctx = surface.getContext('2d');
   ctx.clearRect(0, 0, surface.width, surface.height);
   const x0 = Math.floor(frame.camX);
@@ -1080,6 +1081,7 @@ function paintPieces(surface, state, frame, { hover, selectedUnit, selectedBuild
       paintStepDawn(ctx, frame, dawn.tiles);
     }
   }
+  if (showPlan) paintPlanTarget(ctx, state, frame);
   paintImpacts(ctx, frame);
   if (!buildType && selectedBuildingId) {
     const selected = state.buildings.find((building) => building.id === selectedBuildingId);
@@ -3093,6 +3095,46 @@ function paintWaves(ctx, state, frame) {
 // the advice can be followed without reading coordinates. Recomputed only when
 // the turn, the works, or the revealed ground change.
 let ironRouteMemo = { key: '', route: null };
+
+// The deadwork the War Plan names, ringed on the board so the advice has a place.
+let planMemo = { key: '', plan: null };
+function planFor(state) {
+  if (state.status !== 'playing') return null;
+  let places = '';
+  for (const u of state.units) if (u.faction === 'olundar') places += `${u.id}${u.x},${u.y},${u.hp};`;
+  for (const b of state.buildings) places += `${b.id}${b.x},${b.y};`;
+  const key = `${state.seed}:${state.campaign?.difficultyId}:${state.turn}:${Boolean(state.flags.bossSlain)}:${places}`;
+  if (planMemo.key !== key) planMemo = { key, plan: getWarPlan(state) };
+  return planMemo.plan;
+}
+
+function paintPlanTarget(ctx, state, frame) {
+  const plan = planFor(state);
+  if (!Number.isInteger(plan?.x)) return;
+  const rect = tileRect(frame, plan.x, plan.y);
+  const size = Math.max(10, Math.round(frame.tile * 0.18));
+  const cx = rect.x + rect.s / 2;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(178, 44, 30, 0.95)';
+  ctx.lineWidth = Math.max(2, rect.s * 0.05);
+  ctx.setLineDash([rect.s * 0.14, rect.s * 0.08]);
+  ctx.beginPath();
+  ctx.arc(cx, rect.y + rect.s / 2, rect.s * 0.56, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.font = `700 ${size}px Palatino, Georgia, serif`;
+  const label = 'war plan';
+  const width = ctx.measureText(label).width + size;
+  const top = rect.y - size * 0.9;
+  ctx.fillStyle = 'rgba(110, 24, 16, 0.92)';
+  roundRect(ctx, cx - width / 2, top, width, size + 6, 4);
+  ctx.fill();
+  ctx.fillStyle = '#fbe6c4';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, cx, top + (size + 6) / 2);
+  ctx.restore();
+}
 
 function ironRouteFor(state) {
   if (state.status !== 'playing' || state.buildings.some((b) => b.faction === 'olundar' && b.type === 'mine')) return null;

@@ -1,8 +1,8 @@
 // Page copy and markup for the title screen, the opening coach, and laurel drafts.
 // Pure builders: they read the state and return HTML, and main.js wires the clicks.
-import { CAPTAIN_TRAITS, LAURELS } from '../content.js';
+import { BUILDING_TYPES, CAPTAIN_TRAITS, LAURELS, UNIT_TYPES } from '../content.js';
 import { LAUREL_REASONS, LAUREL_SCHOOLS, ownedLaurels, pendingLaurel } from '../laurels.js';
-import { getFirstTurnsGuide, getIronRoute } from '../rules.js';
+import { formatCost, getFirstTurnsGuide, getIronRoute } from '../rules.js';
 
 export function escapeHtml(value) {
   return String(value ?? '')
@@ -130,5 +130,42 @@ export function coachCard(step, brief = false) {
         <button type="button" class="primary" data-cmd="coach-go" data-step="${step.id}">Show me</button>
         <button type="button" data-cmd="coach-off">Hide tips</button>
       </div>
+    </section>`;
+}
+
+const PLAN_ACTS = new Set(['march', 'build', 'walk', 'train', 'explore']);
+
+function planButton(step, primary) {
+  if (!step) return '';
+  const cost = step.kind === 'build' ? BUILDING_TYPES[step.type].cost : step.kind === 'train' ? UNIT_TYPES[step.type].cost : null;
+  if (PLAN_ACTS.has(step.kind)) return `<button type="button" class="${primary ? 'primary' : ''}" data-cmd="plan-go">${escapeHtml(step.label)}${cost ? ` <small>${escapeHtml(formatCost(cost))}</small>` : ''}</button>`;
+  if (step.kind === 'fight') return `<button type="button" class="${primary ? 'primary' : ''}" data-cmd="plan-show">Show me</button>`;
+  return '';
+}
+
+// The War Plan: the goal, how far along it is, and a button that takes the next step.
+export function planCard(plan, { brief = false, hideable = false } = {}) {
+  if (!plan) return '';
+  if (brief) {
+    return `<p class="coach-line plan-line" id="plan"><span><b>${escapeHtml(plan.title)}</b> ${plan.have > plan.need ? plan.have : `${plan.have}/${plan.need}`}</span>${planButton(plan.step, false)}</p>`;
+  }
+  const share = Math.round(Math.min(1, plan.have / Math.max(1, plan.need)) * 100);
+  const place = plan.x === undefined ? '' : `<button type="button" data-cmd="plan-show">Show ${plan.x},${plan.y}</button>`;
+  return `
+    <section class="card coach plan" id="plan">
+      <div class="card-head">
+        <h3>${escapeHtml(plan.title)}</h3>
+        <small class="muted">War plan</small>
+      </div>
+      <p class="plan-count"><span class="plan-bar" aria-hidden="true"><i style="width:${share}%"></i></span>${plan.have > plan.need ? plan.have : `${plan.have} of ${plan.need}`} ${escapeHtml(plan.of)}</p>
+      ${plan.alarm ? `<p class="bad">${escapeHtml(plan.alarm)}</p>` : ''}
+      ${plan.step ? `<p class="plan-step">${escapeHtml(plan.step.text)}</p>` : ''}
+      <div class="demand-actions">
+        ${planButton(plan.step, true)}
+        ${plan.step?.kind === 'fight' ? '' : place}
+        ${hideable ? '<button type="button" data-cmd="coach-off">Hide tips</button>' : ''}
+      </div>
+      ${plan.field ? `<p class="note">${escapeHtml(plan.field)}</p>` : ''}
+      <p class="plan-why">${escapeHtml(plan.why)}</p>
     </section>`;
 }

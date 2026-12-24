@@ -1343,6 +1343,15 @@ button.primary, button.armed {
 }
 .coach-line button { flex: none; padding: 0.25rem 0.6rem; font-size: 0.8rem; }
 
+.card.plan .plan-count { display: flex; align-items: center; gap: 0.5rem; margin: 0.35rem 0; font-size: 0.82rem; }
+.plan-bar { flex: 1; height: 0.4rem; border: 1px solid #a56b28; border-radius: 0.2rem; overflow: hidden; }
+.plan-bar i { display: block; height: 100%; background: #a56b28; }
+.card.plan .bad { margin: 0 0 0.35rem; color: var(--danger); font-weight: 600; }
+.card.plan .plan-step { font-weight: 600; margin: 0 0 0.45rem; }
+.card.plan .plan-why { margin: 0.55rem 0 0; }
+.card.plan button small { font-weight: 400; opacity: 0.85; }
+.plan-line span { min-width: 0; }
+
 /* Small laptops: the ledger keeps every store in sight before the motto. */
 @media (min-width: 861px) and (max-width: 1360px) {
   .bar .brand small { display: none; }

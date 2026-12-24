@@ -1,7 +1,7 @@
 // Standing orders: a company can be sent on a march of many turns, told to explore,
 // or posted as a sentry. The player gives the order once; each End Turn carries it one
 // leg further, and the company halts and asks for orders again when a foe draws near.
-import { TERRAIN, UNIT_TYPES } from './content.js';
+import { MAP_HEIGHT, MAP_WIDTH, TERRAIN, UNIT_TYPES } from './content.js';
 import { inBounds, manhattan, neighbors4 } from './map.js';
 import {
   addMessage,
@@ -22,6 +22,7 @@ const key = (x, y) => `${x},${y}`;
 const MARCH_WAKE_RANGE = 5;
 const SENTRY_WAKE_RANGE = 6;
 const STUCK_LIMIT = 3;
+const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const EXPLORE_MARGIN = 2;
 
 // Tiles a unit can reach this turn, with the cost of each. A unit can always take one
@@ -64,42 +65,56 @@ function strideFrom(state, unit, spot) {
   return effectiveMoveRange(state, unit, { x: spot.x, y: spot.y });
 }
 
-// Cheapest known-ground cost from every tile to a goal, by walking outward from it.
-function distancesTo(state, unit, goals) {
-  const dist = new Map();
+// Cheapest known-ground cost from every tile to a goal, by walking outward from it. With
+// `until`, the walk stops once that tile is settled: every tile nearer the goal is exact,
+// and a march never looks at the others. Marching armies ask for this once per company.
+function distancesTo(state, unit, goals, until = null) {
+  const dist = new Int32Array(MAP_WIDTH * MAP_HEIGHT).fill(-1);
+  const at = (x, y) => (inBounds(x, y) && dist[y * MAP_WIDTH + x] >= 0 ? dist[y * MAP_WIDTH + x] : undefined);
   const range = strideFrom(state, unit, unit);
+  const blocked = new Uint8Array(dist.length);
+  for (const b of state.buildings) if (isEnemy(state, unit.faction, b.faction)) blocked[b.y * MAP_WIDTH + b.x] = 1;
   const buckets = [];
-  const put = (cost, spot) => {
-    (buckets[cost] = buckets[cost] || []).push(spot);
+  const put = (cost, index) => {
+    (buckets[cost] = buckets[cost] || []).push(index);
   };
   for (const goal of goals) {
-    dist.set(key(goal.x, goal.y), 0);
-    put(0, goal);
+    dist[goal.y * MAP_WIDTH + goal.x] = 0;
+    put(0, goal.y * MAP_WIDTH + goal.x);
   }
-  const blocked = new Set(state.buildings.filter((b) => isEnemy(state, unit.faction, b.faction)).map((b) => key(b.x, b.y)));
+  const stop = until ? until.y * MAP_WIDTH + until.x : -1;
   for (let cost = 0; cost < buckets.length; cost += 1) {
-    for (const spot of buckets[cost] || []) {
-      if (dist.get(key(spot.x, spot.y)) !== cost) continue;
-      for (const next of neighbors4(spot.x, spot.y)) {
-        if (!isRevealed(state, next.x, next.y) || blocked.has(key(next.x, next.y))) continue;
-        if (!TERRAIN[tileAt(state, next.x, next.y)?.terrain]?.passable) continue;
-        const total = cost + Math.min(range, moveCostFor(state, unit, spot.x, spot.y, next));
-        const id = key(next.x, next.y);
-        if (dist.has(id) && dist.get(id) <= total) continue;
-        dist.set(id, total);
+    if (stop >= 0 && dist[stop] >= 0 && dist[stop] <= cost) break;
+    for (const index of buckets[cost] || []) {
+      if (dist[index] !== cost) continue;
+      const x = index % MAP_WIDTH;
+      const y = (index - x) / MAP_WIDTH;
+      const onRoad = tileAt(state, x, y).road;
+      const plain = cost + Math.min(range, moveCostFor(state, unit, x, y));
+      for (const [dx, dy] of STEPS) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (!inBounds(nx, ny)) continue;
+        const next = ny * MAP_WIDTH + nx;
+        if (!isRevealed(state, nx, ny) || blocked[next]) continue;
+        const tile = tileAt(state, nx, ny);
+        if (!TERRAIN[tile.terrain]?.passable) continue;
+        const total = onRoad && tile.road ? cost + Math.min(range, moveCostFor(state, unit, x, y, { x: nx, y: ny })) : plain;
+        if (dist[next] >= 0 && dist[next] <= total) continue;
+        dist[next] = total;
         put(total, next);
       }
     }
   }
-  return dist;
+  return at;
 }
 
 // The road a long march will take, and how many turns it needs.
 export function planMarch(state, unit, x, y) {
   if (!unit || !knownGround(state, unit, x, y)) return null;
   if (unit.x === x && unit.y === y) return null;
-  const dist = distancesTo(state, unit, [{ x, y }]);
-  if (!dist.has(key(unit.x, unit.y))) return null;
+  const dist = distancesTo(state, unit, [{ x, y }], unit);
+  if (dist(unit.x, unit.y) === undefined) return null;
   const pace = unit.order?.pace || Infinity;
   // This turn's edict and road help the first leg only.
   let range = Math.max(1, Math.min(pace, effectiveMoveRange(state, unit)));
@@ -113,7 +128,7 @@ export function planMarch(state, unit, x, y) {
   while ((here.x !== x || here.y !== y) && path.length < 400) {
     let best = null;
     for (const next of neighbors4(here.x, here.y)) {
-      const to = dist.get(key(next.x, next.y));
+      const to = dist(next.x, next.y);
       if (to === undefined) continue;
       const cost = Math.min(usual, moveCostFor(state, unit, next.x, next.y, here));
       if (!best || to + cost < best.total) best = { x: next.x, y: next.y, cost, total: to + cost };
@@ -131,7 +146,7 @@ export function planMarch(state, unit, x, y) {
   return { path, turns, x, y };
 }
 
-function visibleFoes(state, unit) {
+export function visibleFoes(state, unit) {
   return state.units.filter((foe) => isEnemy(state, unit.faction, foe.faction) && isVisible(state, foe.x, foe.y));
 }
 
@@ -154,20 +169,30 @@ function restoreOrder(unit, order, leg) {
   if (leg?.ok !== false) unit.order = order;
 }
 
-function marchLeg(state, unit) {
-  const order = unit.order;
-  const goal = { x: order.x, y: order.y };
-  const dist = distancesTo(state, unit, [goal]);
+// The tile a march would reach this turn without entering a foe's reach, or null.
+export function marchStride(state, unit, goal, pace = Infinity) {
+  const dist = distancesTo(state, unit, [goal], unit);
   const foes = visibleFoes(state, unit);
-  const here = dist.get(key(unit.x, unit.y)) ?? Infinity;
+  const here = dist(unit.x, unit.y) ?? Infinity;
   let best = null;
-  for (const [id, cost] of movementField(state, unit, order.pace || Infinity)) {
-    const to = dist.get(id);
-    if (to === undefined || to >= here) continue;
+  for (const [id, cost] of movementField(state, unit, pace)) {
     const [x, y] = id.split(',').map(Number);
+    const to = dist(x, y);
+    if (to === undefined || to >= here) continue;
     if (foes.some((foe) => manhattan(foe.x, foe.y, x, y) <= threatReach(foe))) continue;
     if (!best || to < best.to || (to === best.to && cost < best.cost)) best = { x, y, to, cost };
   }
+  return best;
+}
+
+// Whether a foe stands close enough that dawn would halt this company's march.
+export function wouldHalt(state, unit, foes = visibleFoes(state, unit)) {
+  return foes.some((foe) => manhattan(foe.x, foe.y, unit.x, unit.y) <= Math.max(MARCH_WAKE_RANGE, threatReach(foe)));
+}
+
+function marchLeg(state, unit) {
+  const order = unit.order;
+  const best = marchStride(state, unit, { x: order.x, y: order.y }, order.pace || Infinity);
   if (!best) return null;
   const moved = moveUnit(state, unit.id, best.x, best.y);
   if (moved.ok) restoreOrder(unit, { ...order, stuck: 0 }, moved);
@@ -191,8 +216,8 @@ function exploreSafe(state, unit, foes, x, y) {
   return !state.buildings.some((b) => isEnemy(state, unit.faction, b.faction) && isRevealed(state, b.x, b.y) && manhattan(b.x, b.y, x, y) <= 4);
 }
 
-function exploreLeg(state, unit) {
-  const order = unit.order;
+// Where an explorer would ride this turn, or `done` when nothing safe is left to see.
+export function exploreGoal(state, unit) {
   const foes = visibleFoes(state, unit);
   const sight = UNIT_TYPES[unit.type]?.sight || 3;
   let best = null;
@@ -212,16 +237,23 @@ function exploreLeg(state, unit) {
       if (knownGround(state, unit, tile.x, tile.y)) edges.push({ x: tile.x, y: tile.y });
     }
     if (!edges.length) return { done: true };
-    const dist = distancesTo(state, unit, edges);
-    const here = dist.get(key(unit.x, unit.y));
+    const dist = distancesTo(state, unit, edges, unit);
+    const here = dist(unit.x, unit.y);
     if (here === undefined) return { done: true };
     for (const id of movementField(state, unit).keys()) {
-      const to = dist.get(id);
       const [x, y] = id.split(',').map(Number);
+      const to = dist(x, y);
       if (to === undefined || to >= here || !exploreSafe(state, unit, foes, x, y)) continue;
       if (!best || to < best.to) best = { x, y, to };
     }
   }
+  return best;
+}
+
+function exploreLeg(state, unit) {
+  const order = unit.order;
+  const best = exploreGoal(state, unit);
+  if (best?.done) return best;
   if (!best) return null;
   const moved = moveUnit(state, unit.id, best.x, best.y);
   if (moved.ok) restoreOrder(unit, { ...order, stuck: 0 }, moved);
@@ -304,7 +336,8 @@ function settleArrival(state, unit) {
 // Send every free fighting company to the same ground, each to its own tile, all at the
 // pace of the slowest foot soldier so the line arrives together. Siege crews follow as
 // best they can. A leader already on the road there keeps its goal and slows to match.
-export function armyMarch(state, leaderId, x, y) {
+// `only` limits the march to the named companies, for callers that keep some back.
+export function armyMarch(state, leaderId, x, y, only = null) {
   const leader = state.units.find((unit) => unit.id === leaderId && unit.faction === 'olundar');
   if (!leader) return { ok: false, reason: 'No controllable unit selected.' };
   if (!knownGround(state, leader, x, y)) return { ok: false, reason: 'No known road leads there.' };
@@ -312,7 +345,7 @@ export function armyMarch(state, leaderId, x, y) {
   const ahead = leader.order?.type === 'march' && leader.order.x === x && leader.order.y === y ? leader : null;
   const army = state.units
     .filter((unit) => unit.faction === 'olundar' && !['engineer', 'scout'].includes(unit.type) && !unit.hasActed && !unit.moved && unit !== ahead)
-    .filter((unit) => unit.order?.type !== 'sentry')
+    .filter((unit) => unit.order?.type !== 'sentry' && (!only || only.includes(unit.id)))
     .filter((unit) => !foes.some((foe) => manhattan(foe.x, foe.y, unit.x, unit.y) <= threatReach(foe)))
     .sort((a, b) => manhattan(a.x, a.y, x, y) - manhattan(b.x, b.y, x, y));
   if (!army.length) return { ok: false, reason: 'No free company can march.' };
