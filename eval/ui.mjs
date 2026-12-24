@@ -399,6 +399,12 @@ await step('Felling a march captain opens the laurel draft, and a war art can be
   await page.waitForSelector('#modal:not([hidden]) .laurel-draft', { timeout: 5000 });
   assert(/Hesk Ironjaw has fallen|First blood/.test(await page.$eval('.laurel-draft', (el) => el.innerText)), 'The draft should say what earned it.');
   await page.waitForTimeout(500);
+  const turnBefore = await page.textContent('#turnLabel');
+  await page.evaluate(() => { document.querySelector('#endTurn').focus(); document.querySelector('#endTurn').click(); });
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  assert(await page.textContent('#turnLabel') === turnBefore, 'No turn may end behind an open draft.');
+  assert(await page.evaluate(() => document.querySelector('#modal').contains(document.activeElement)), 'An open dialog should hold the focus.');
   await page.click('[data-laurel]');
   await page.waitForTimeout(1300);
   assert(await page.$('#modal:not([hidden]) .laurel-draft'), 'A second waiting laurel should be offered next.');

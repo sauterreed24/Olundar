@@ -12,7 +12,7 @@ The Deadwalkers then march, raid, and spread blight. Barrow raids start around
 turn 6, and marches start at turn 12 on Standard. A Standard win takes about 65–100 turns.
 
 **Run it:** `npm ci && npm start`, then open http://localhost:4173.
-**Gate:** `npm run quality:check`, about 40–60 s and 71 checks. It must pass before any commit.
+**Gate:** `npm run quality:check`, under a minute and 78 checks. It must pass before any commit.
 **Evaluator:** `node eval/run.mjs` plays tuning seeds and prints the scorecard.
 Add `--quick` for the 5 scorecard pairs (~50 s at n=10), `--set hold` for held-out seeds,
 `--n 20` for more seeds, and `--trials court,raiders,coffers` to measure open Trials.
@@ -44,7 +44,9 @@ Add `--quick` for the 5 scorecard pairs (~50 s at n=10), `--set hold` for held-o
   or revealed enemy buildings inspects them; two-finger touch pinch zooms). `N`
   selects the next unit. `E` ends the turn (press twice when units are idle). `T`
   toggles the enemy danger zone. `?` opens the War Table Guide & Audio Mixer.
-  `Ctrl/Cmd+Z` undoes, and `Ctrl/Cmd+S` saves.
+  `Ctrl/Cmd+Z` undoes, and `Ctrl/Cmd+S` saves. `Shift+E` ends the turn at once,
+  `G` stands sentry, `X` explores, a click on known far ground starts a march,
+  and `Shift`+click sends the army.
 - Platform: no build step, and runs from GitHub Pages. Keep it light on old
   phones. Bump the `sw.js` cache name whenever shipped files change.
 - Identity: Roman-period war table, bright parchment and bronze look, and the
@@ -53,28 +55,31 @@ Add `--quick` for the 5 scorecard pairs (~50 s at n=10), `--set hold` for held-o
 - Don't publish, deploy, or add monetization.
 
 ## Scorecard (Standard unless noted; n=20 per cell; tune / held-out seeds; Trials OFF)
-| Check | Target | Baseline 647a926 | Round 8 end | Round 9 end (UI/audio/board round; rules unchanged) |
-|---|---|---|---|---|
-| Skill gap: skilled − novice win rate | ≥ 50 pp | 90 / 90 pp | 95 / 90 pp ✅ | 95 / 90 pp ✅ (`n=20`; `90%` verified `--quick --n 10`) |
-| Fairness: skilled loss rate, Chronicle | ≤ 10% | 0 / 0% | 0 / 0% ✅ | 0 / 0% ✅ |
-| Fairness: skilled loss rate, Standard | ≤ 10% | 5 / 10% | 5 / 10% ✅ | 5 / 10% ✅ |
-| Challenge: skilled win rate, Hollow Crown | 30–85% | 90 / 95% | 95 / 95% ❌ | 95 / 95% ❌ (see Trial `court`) |
-| Pacing: first strike (novice), median turn | ≤ 8 | 6 / 6 | 6 / 6 ✅ | 6 / 6 ✅ |
-| Pacing: skilled win turn, median | 50–110 | 85 / 83 | 67 / 64 ✅ | 67 / 64 ✅ |
-| Tension: skilled wins with a close call | 15–60% | 11 / 0% | 5 / 0% ❌ | 5 / 0% ❌ (see Trial `raiders`) |
-| Readability: strikes from unseen attackers | ≤ 35% | 13 / 11% | 11 / 12% ✅ | 11 / 12% ✅ |
-| Advice works: guided novice has a mine by turn 30 | ≥ 80% | 0 / 0% | 95 / 95% ✅ | 95 / 95% ✅ |
-| Responsiveness: worst End Turn in Node | ≤ 60 ms | 1409 / 3406 ms | 43.0 / 38.4 ms ✅ | 43.0 / 38.4 ms ✅ (`56.7 ms` solo `--quick --n 10`) |
-| Desktop 1280px & phone layout + touch/autosave/goals/guide/mixer/Locate/Trials UI (Chromium suites + `quality:check`) | all pass | dialogs unclickable; 4/8 phone, 6/8 desktop | 13/13 ✅ (70/70 quality checks) | **13/13 ✅** (71/71 quality checks; rich building cards + enemy/Portal inspect, unitCard quick-strike with counterblow + fatal confirm, Siege Ops & Diplomacy Locate with ping, Weekly Challenge score export + Trial lock, `?` Guide & Audio Mixer + fixed music bus routing) |
+| Check | Target | Baseline 647a926 | Round 8 end | Round 9 end (UI/audio/board round; rules unchanged) | Round 10 end |
+|---|---|---|---|---|---|
+| Skill gap: skilled − novice win rate | ≥ 50 pp | 90 / 90 pp | 95 / 90 pp ✅ | 95 / 90 pp ✅ (`n=20`; `90%` verified `--quick --n 10`) | 100 / 100 pp ✅ |
+| Fairness: skilled loss rate, Chronicle | ≤ 10% | 0 / 0% | 0 / 0% ✅ | 0 / 0% ✅ | 0 / 0% ✅ |
+| Fairness: skilled loss rate, Standard | ≤ 10% | 5 / 10% | 5 / 10% ✅ | 5 / 10% ✅ | 0 / 0% ✅ |
+| Challenge: skilled win rate, Hollow Crown | 30–85% | 90 / 95% | 95 / 95% ❌ | 95 / 95% ❌ (see Trial `court`) | **70 / 65% ✅** |
+| Pacing: first strike (novice), median turn | ≤ 8 | 6 / 6 | 6 / 6 ✅ | 6 / 6 ✅ | 6 / 6 ✅ |
+| Pacing: skilled win turn, median | 50–110 | 85 / 83 | 67 / 64 ✅ | 67 / 64 ✅ | 64 / 62 ✅ |
+| Tension: skilled wins with a close call | 15–60% | 11 / 0% | 5 / 0% ❌ | 5 / 0% ❌ (see Trial `raiders`) | 0 / 0% ❌ |
+| Readability: strikes from unseen attackers | ≤ 35% | 13 / 11% | 11 / 12% ✅ | 11 / 12% ✅ | 12 / 13% ✅ |
+| Advice works: guided novice has a mine by turn 30 | ≥ 80% | 0 / 0% | 95 / 95% ✅ | 95 / 95% ✅ | 95 / 90% ✅ |
+| Responsiveness: worst End Turn in Node | ≤ 60 ms | 1409 / 3406 ms | 43.0 / 38.4 ms ✅ | 43.0 / 38.4 ms ✅ (`56.7 ms` solo `--quick --n 10`) | 22.7 / 21.6 ms ✅ |
+| Desktop 1280px & phone layout + touch/autosave/goals/guide/mixer/Locate/Trials UI (Chromium suites + `quality:check`) | all pass | dialogs unclickable; 4/8 phone, 6/8 desktop | 13/13 ✅ (70/70 quality checks) | **13/13 ✅** (71/71 quality checks; rich building cards + enemy/Portal inspect, unitCard quick-strike with counterblow + fatal confirm, Siege Ops & Diplomacy Locate with ping, Weekly Challenge score export + Trial lock, `?` Guide & Audio Mixer + fixed music bus routing) | 14/14 ✅ (78/78 quality checks) |
+
+Round 10 numbers use bots that draft laurels and use war arts, so they are not a like-for-like comparison with Round 9.
 
 Round 9 changed only `index.html`, `src/engine/audio.js`, `src/play/*`, `sw.js`, and `tools/quality-check.mjs` (zero edits to `src/rules.js`), so the `n=20` bot numbers from Round 6 are exact and confirmed unchanged on a solo `--quick --n 10` run (`53.2 s`).
 
 Checks for a human (bots can't judge these): how the rich building cards & Bone Portal inspection, `In strike range` quick-strike buttons, one-tap `Locate` map jumps, `?` War Table Guide & Audio Mixer sliders, Weekly Challenge score export, and the 3 open Trials (`court`, `raiders`, `coffers`) feel on a real phone.
 
 ## Backlog (top first)
-1. **Tension & Hollow Crown challenge:** open Trials `court` and `raiders` are
-   ready on live GitHub Pages for your phone playtest verdict. Once decided
-   (and with a garrison-aware skilled bot), tune Hollow Crown pressure cleanly.
+1. **Tension on Standard:** skilled wins are never close (0% dip under half capital
+   health). Laurels and arts made a skilled player stronger, and bigger Standard
+   marches did not change it. The bot leaves no garrison, so try a second front or
+   the `raiders` Trial after its verdict.
 2. **War Coffers playtest & balance:** evaluate your feedback on `?try=coffers`
    (whether Sun-Steel / Emergency Levy costs and cooldowns feel right).
 3. **Harder Responsiveness bar (future):** End Turn passes `≤ 60 ms` (`43.0 / 38.4 ms`).
@@ -90,8 +95,8 @@ Checks for a human (bots can't judge these): how the rich building cards & Bone 
 - **Frontier Marches v2–v5 (behind-the-lines flank barrows at turns 24–48):**
   raised close calls to `14–29%` but broke Standard Fairness (`20–30%` losses)
   because `skilledTurn` leaves zero home garrison. Revisit after `raiders` verdict.
-- **Stronger Hollow Crown marches (Round 3, 4 variants):** cliff behavior with 0%
-  close calls. Revisit only after `court` / `raiders` verdicts.
+- **Stronger Hollow Crown marches by size or cadence alone (Rounds 3 and 10):** barely
+  dent a skilled player. Round 10 solved it with per-unit strength (`boundHp`, `boundAttack`).
 
 ## Strategy (kinds of change and hit rate)
 - Bug fixes found by bots, real-browser play, or independent review: 10/10 kept.
@@ -116,7 +121,8 @@ Checks for a human (bots can't judge these): how the rich building cards & Bone 
 - Onboarding / goals / persistence / replayability: 9/9 kept (Round 8 autosave +
   Resume + save transfer + Campaign Goals + New briefs + Play again; Round 9 `?`
   War Table Guide + Minimap Legend + Weekly Challenge score export).
-- Difficulty tuning without addressing AI structure: 0/4 (Round 3). Avoid.
+- Difficulty tuning by march size and cadence alone: 0/4 (Round 3), and again in Round 10.
+  Per-unit strength on the hardest preset worked.
 
 ## Playbook (provisional unless marked)
 - Instrument before theorizing: `eval/trace.mjs`, `--cpu-prof`, and real Chromium
@@ -214,6 +220,30 @@ Turned building upgrades, mobile melee/ranged strikes, cross-map navigation, Wee
 - **Reusable fix & prediction:** Upgraded check #71 with behavioral `forecastUnitAttack` + `createMusicBed` bus-routing + `incomeForBuilding` morale + `revealedBuilding` assertions. Prediction: next round, UI wrappers over `rules.js` forecasts and engine helpers will verify exact field names behaviorally before first test run.
 
 **Round 9 total gain:** High player-facing gain — eliminates guesswork on building upgrades, mobile combat targeting, cross-map navigation, and minimap symbols while exposing real per-bus audio controls and fixing music bus routing.
+
+### Round 10 — Laurels, Captains, War Arts, and Standing Orders
+The rules had been stable for several rounds, but campaigns all grew the same way, most fights had one obvious answer, and late turns were mostly walking.
+
+**Kept:**
+1. **Laurels** (`src/laurels.js`, `data/warcraft.json`): choose one of three lasting strengths for first blood, the first razed deadwork, and each march captain felled. Hands are seeded.
+2. **March captains:** every march has a named leader with one of four traits.
+3. **Pincers and war arts:** +2 for a melee blow with a friend on the far side, and one cooldown art for each Olundaran unit type.
+4. **Standing orders** (`src/orders.js`): marches over several turns, army marches, exploring, and sentries, all halting when a foe draws near. Routes use only revealed ground.
+5. **First impression** (`src/play/panels.js`): title screen, opening coach, one-row tabs, and a reordered unit card. `Shift+E` now ends the turn at once, as the README had said.
+6. **Hollow Crown** marchers gain +4 HP and +2 attack, and its marches are larger.
+
+**Fixed along the way:** one readout did not fit at 1280px, and the Trials browser step crashed on an undefined variable. Both failed on `main` before this round.
+
+**Independent review:** 11 confirmed findings, 10 fixed, most of them guarded by check #78 or the browser playthrough:
+- End Turn could fire behind an open dialog, because the button kept the focus.
+- A unit id in an imported save could put script in the page. Older than this round.
+- A refused explore deleted the current order. An army march left its leader out of step.
+- March estimates applied a one-turn bonus to every leg. Build previews ignored laurels.
+- Sentries flooded the log. A captain in the fog showed in forecasts. Allied kills paid laurels. Some new companies missed Veteran Cadre.
+
+**Left alone:** a "would fall" warning can be too cautious when the strike itself earns a promotion that heals the attacker. Older than this round and errs on the safe side.
+
+**Lesson (provisional):** anything planned over several turns must separate what holds now from what holds later, and needs a planned-versus-actual test on real maps.
 
 ## Decisions for me
 *(None right now — all 3 open Trials (`court`, `raiders`, `coffers`) remain off by default awaiting your phone playtest verdict.)*
