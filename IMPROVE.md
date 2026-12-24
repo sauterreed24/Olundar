@@ -55,19 +55,21 @@ Add `--quick` for the 5 scorecard pairs (~50 s at n=10), `--set hold` for held-o
 - Don't publish, deploy, or add monetization.
 
 ## Scorecard (Standard unless noted; n=20 per cell; tune / held-out seeds; Trials OFF)
-| Check | Target | Baseline 647a926 | Round 8 end | Round 9 end (UI/audio/board round; rules unchanged) | Round 10 end |
-|---|---|---|---|---|---|
-| Skill gap: skilled − novice win rate | ≥ 50 pp | 90 / 90 pp | 95 / 90 pp ✅ | 95 / 90 pp ✅ (`n=20`; `90%` verified `--quick --n 10`) | 100 / 100 pp ✅ |
-| Fairness: skilled loss rate, Chronicle | ≤ 10% | 0 / 0% | 0 / 0% ✅ | 0 / 0% ✅ | 0 / 0% ✅ |
-| Fairness: skilled loss rate, Standard | ≤ 10% | 5 / 10% | 5 / 10% ✅ | 5 / 10% ✅ | 0 / 0% ✅ |
-| Challenge: skilled win rate, Hollow Crown | 30–85% | 90 / 95% | 95 / 95% ❌ | 95 / 95% ❌ (see Trial `court`) | **70 / 65% ✅** |
-| Pacing: first strike (novice), median turn | ≤ 8 | 6 / 6 | 6 / 6 ✅ | 6 / 6 ✅ | 6 / 6 ✅ |
-| Pacing: skilled win turn, median | 50–110 | 85 / 83 | 67 / 64 ✅ | 67 / 64 ✅ | 64 / 62 ✅ |
-| Tension: skilled wins with a close call | 15–60% | 11 / 0% | 5 / 0% ❌ | 5 / 0% ❌ (see Trial `raiders`) | 0 / 0% ❌ |
-| Readability: strikes from unseen attackers | ≤ 35% | 13 / 11% | 11 / 12% ✅ | 11 / 12% ✅ | 12 / 13% ✅ |
-| Advice works: guided novice has a mine by turn 30 | ≥ 80% | 0 / 0% | 95 / 95% ✅ | 95 / 95% ✅ | 95 / 90% ✅ |
-| Responsiveness: worst End Turn in Node | ≤ 60 ms | 1409 / 3406 ms | 43.0 / 38.4 ms ✅ | 43.0 / 38.4 ms ✅ (`56.7 ms` solo `--quick --n 10`) | 22.7 / 21.6 ms ✅ |
-| Desktop 1280px & phone layout + touch/autosave/goals/guide/mixer/Locate/Trials UI (Chromium suites + `quality:check`) | all pass | dialogs unclickable; 4/8 phone, 6/8 desktop | 13/13 ✅ (70/70 quality checks) | **13/13 ✅** (71/71 quality checks; rich building cards + enemy/Portal inspect, unitCard quick-strike with counterblow + fatal confirm, Siege Ops & Diplomacy Locate with ping, Weekly Challenge score export + Trial lock, `?` Guide & Audio Mixer + fixed music bus routing) | 14/14 ✅ (78/78 quality checks) |
+| Check | Target | Baseline 647a926 | Round 8 end | Round 9 end (UI/audio/board round; rules unchanged) | Round 10 end | Round 11 end |
+|---|---|---|---|---|---|---|
+| Skill gap: skilled − novice win rate | ≥ 50 pp | 90 / 90 pp | 95 / 90 pp ✅ | 95 / 90 pp ✅ (`n=20`; `90%` verified `--quick --n 10`) | 100 / 100 pp ✅ | 95 / 95 pp ✅ |
+| Fairness: skilled loss rate, Chronicle | ≤ 10% | 0 / 0% | 0 / 0% ✅ | 0 / 0% ✅ | 0 / 0% ✅ | 0 / 0% ✅ |
+| Fairness: skilled loss rate, Standard | ≤ 10% | 5 / 10% | 5 / 10% ✅ | 5 / 10% ✅ | 0 / 0% ✅ | 5 / 5% ✅ |
+| Challenge: skilled win rate, Hollow Crown | 30–85% | 90 / 95% | 95 / 95% ❌ | 95 / 95% ❌ (see Trial `court`) | **70 / 65% ✅** | 75 / 75% ✅ |
+| Pacing: first strike (novice), median turn | ≤ 8 | 6 / 6 | 6 / 6 ✅ | 6 / 6 ✅ | 6 / 6 ✅ | 6 / 6 ✅ |
+| Pacing: skilled win turn, median | 50–110 | 85 / 83 | 67 / 64 ✅ | 67 / 64 ✅ | 64 / 62 ✅ | 70 / 71 ✅ |
+| Tension: skilled wins with a close call | 15–60% | 11 / 0% | 5 / 0% ❌ | 5 / 0% ❌ (see Trial `raiders`) | 0 / 0% ❌ | **32 / 32% ✅** |
+| Readability: strikes from unseen attackers | ≤ 35% | 13 / 11% | 11 / 12% ✅ | 11 / 12% ✅ | 12 / 13% ✅ | 15 / 13% ✅ |
+| Advice works: guided novice has a mine by turn 30 | ≥ 80% | 0 / 0% | 95 / 95% ✅ | 95 / 95% ✅ | 95 / 90% ✅ | 100 / 80% ✅ |
+| Responsiveness: worst End Turn in Node | ≤ 60 ms | 1409 / 3406 ms | 43.0 / 38.4 ms ✅ | 43.0 / 38.4 ms ✅ (`56.7 ms` solo `--quick --n 10`) | 22.7 / 21.6 ms ✅ | 34.8 / 40.7 ms ✅ |
+| Desktop 1280px & phone layout + touch/autosave/goals/guide/mixer/Locate/Trials UI (Chromium suites + `quality:check`) | all pass | dialogs unclickable; 4/8 phone, 6/8 desktop | 13/13 ✅ (70/70 quality checks) | **13/13 ✅** (71/71 quality checks; rich building cards + enemy/Portal inspect, unitCard quick-strike with counterblow + fatal confirm, Siege Ops & Diplomacy Locate with ping, Weekly Challenge score export + Trial lock, `?` Guide & Audio Mixer + fixed music bus routing) | 14/14 ✅ (78/78 quality checks) | 14/14 ✅ (82/82 quality checks) |
+
+Round 11 bots keep a small home guard and raise two towers, so compare its column with care.
 
 Round 10 numbers use bots that draft laurels and use war arts, so they are not a like-for-like comparison with Round 9.
 
@@ -76,15 +78,17 @@ Round 9 changed only `index.html`, `src/engine/audio.js`, `src/play/*`, `sw.js`,
 Checks for a human (bots can't judge these): how the rich building cards & Bone Portal inspection, `In strike range` quick-strike buttons, one-tap `Locate` map jumps, `?` War Table Guide & Audio Mixer sliders, Weekly Challenge score export, and the 3 open Trials (`court`, `raiders`, `coffers`) feel on a real phone.
 
 ## Backlog (top first)
-1. **Tension on Standard:** skilled wins are never close (0% dip under half capital
-   health). Laurels and arts made a skilled player stronger, and bigger Standard
-   marches did not change it. The bot leaves no garrison, so try a second front or
-   the `raiders` Trial after its verdict.
-2. **War Coffers playtest & balance:** evaluate your feedback on `?try=coffers`
+1. **Passive newcomers on Standard:** the guided bot, which follows the council but
+   never leaves home, now falls around turns 62–71 (it was about 98). It wins 60% on
+   Chronicle, and the title screen points there. Consider council advice that says
+   when to march east.
+2. **Danger zone, last sliver:** in full bot games about 2 strikes in 900 still land
+   outside it, probably where ground opens up during the night.
+3. **War Coffers playtest & balance:** evaluate your feedback on `?try=coffers`
    (whether Sun-Steel / Emergency Levy costs and cooldowns feel right).
-3. **Harder Responsiveness bar (future):** End Turn passes `≤ 60 ms` (`43.0 / 38.4 ms`).
+4. **Harder Responsiveness bar (future):** End Turn passes `≤ 60 ms` (`43.0 / 38.4 ms`).
    Next hotspot if needed is `updateVisibility` (~3%).
-4. **Compact turn-recap chronicle (future):** optional compact turn-by-turn
+5. **Compact turn-recap chronicle (future):** optional compact turn-by-turn
    economic/casualty summary in the Log tab if players want deeper post-turn
    telemetry.
 
@@ -244,6 +248,28 @@ The rules had been stable for several rounds, but campaigns all grew the same wa
 **Left alone:** a "would fall" warning can be too cautious when the strike itself earns a promotion that heals the attacker. Older than this round and errs on the safe side.
 
 **Lesson (provisional):** anything planned over several turns must separate what holds now from what holds later, and needs a planned-versus-actual test on real maps.
+
+### Round 11 — Make Home Worth Defending
+Skilled Standard wins were never close: the capital kept full health in nine games out of ten, and the last twenty turns had no threat at all. Tracing single games showed why. The Dawnward League killed most marches on the way, wounded marchers limped home across the whole map, and the dead gave up when Vorgath fell.
+
+**Kept:**
+1. **Marches arrive.** Houses without a Survival Pact let them pass, wounded marchers press on unless a deadwork is near, and each march is its own wave.
+2. **Late barrows** near home, sized by time and by the player's own army.
+3. **Night volleys** from the capital and watchtowers, with their reach drawn on the board.
+4. **The gates hold once,** at 15 HP with two levies.
+5. **The Last March:** Vorgath's death starts a race for the Portal.
+6. **Retuned** Standard, Legion, and Hollow Crown marches. Per-marcher strength on Hollow Crown is halved because its marches now reach the walls.
+
+**Rejected:** bigger marches alone (no close calls in 14 games), and late barrows that ignored army size (the guided bot fell near turn 56).
+
+**Independent review:** ten confirmed findings, all fixed, and no crashes:
+- The danger zone under-warned on the turn Vorgath fell. It now shares the horde rule with the AI. An older gap, marches stepping through marsh, closed with it (0 misses in 4,122 staged cases).
+- Under the `raiders` Trial the Last March still went for farms. An announced barrow was cancelled by Vorgath's death. The garrison warning hid more urgent ones.
+- Wrong words: the Hollow Crown blurb, foreign towers, and saves past the old ending.
+- Struck units fell where they started the night. The finale had no march music. A damaged save could show the Last March early.
+- Defenders under pact orders now weigh only the six nearest marchers, which keeps End Turn quick.
+
+**Lesson (confirmed):** before raising an enemy's numbers, trace whether it reaches the player at all.
 
 ## Decisions for me
 *(None right now — all 3 open Trials (`court`, `raiders`, `coffers`) remain off by default awaiting your phone playtest verdict.)*

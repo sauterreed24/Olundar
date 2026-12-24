@@ -1304,6 +1304,8 @@ button.primary, button.armed {
 .title-words h1 { margin: 0; font-size: 2.7rem; line-height: 1; letter-spacing: -0.01em; }
 .title-tag { margin: 0.45rem 0 0; font-size: 1.12rem; color: #8f2418; }
 .title-brief { margin: 0.5rem 0 0; line-height: 1.45; color: var(--muted); }
+.title-hint { margin: 0; padding: 0 1.3rem 1.2rem; font-size: 0.85rem; line-height: 1.4; }
+.title-card:has(.title-hint) .title-actions { padding-bottom: 0.7rem; }
 .title-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.45rem; padding: 1rem 1.3rem 1.3rem; }
 .title-actions .primary, .title-actions [data-title="begin"] { grid-column: 1 / -1; }
 .title-actions .primary { padding: 0.8rem; font-size: 1.05rem; }

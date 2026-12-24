@@ -53,6 +53,7 @@ import {
   getObjectiveProgress,
   getSunEdictStatus,
   getWarCouncil,
+  homeWatchFor,
   getCampaignRecap,
   isRevealed,
   isVisible,
@@ -237,7 +238,9 @@ function boot() {
 
 function syncSoundscape(inCombatHint = false) {
   const camp = getDeadwalkerCampaign(state);
-  const marchCountdown = camp.broken
+  const marchCountdown = camp.lastMarch || camp.breaking
+    ? 1
+    : camp.broken
     ? 99
     : Math.min(camp.turnsToMarch ?? 99, camp.waves?.length ? 1 : 99, camp.raid ? 1 : 99);
   const underThreat = state.status === 'playing'
@@ -1133,6 +1136,7 @@ function upgradePreviewText(building) {
     if (nextLevel === 2) gains.push('−1 train turn');
   }
   if (def.rally || building.type === 'city' || building.type === 'outpost') gains.push('+1 rally reach');
+  if (homeWatchFor({ ...building, turnsLeft: 0 })) gains.push('+1 night volley');
   gains.push('+1 sight');
   return gains.join(' · ');
 }
@@ -1159,11 +1163,12 @@ function buildingCard(building) {
       ? '<p class="note"><b>Max tier (Tier 3)</b> — fully upgraded.</p>'
       : `<div class="choice-row">${orderButton({ cmd: 'upgrade', name: `Upgrade to Tier ${tier + 1}`, cost: upgradeCostFor(building) })}<small class="choice-hint">${escapeHtml(upgradePreviewText(building))}</small></div>`)
     : '';
+  const watch = homeWatchFor(building);
   let intel = '';
   if (!mine) {
     if (building.type === 'portal') {
       intel = state.flags.bossSlain
-        ? '<p class="note"><b>Vorgath is dead.</b> Destroy the Bone Portal to win the campaign.</p>'
+        ? `<p class="note"><b>Vorgath is dead.</b> Destroy the Bone Portal to win.${getDeadwalkerCampaign(state).lastMarch || getDeadwalkerCampaign(state).breaking ? ' Until then it keeps pouring out dead.' : ''}</p>`
         : '<p class="note danger"><b>Protected while Vorgath lives.</b> Kill Vorgath the Hollow Crown first, or the portal reforms.</p>';
     } else if (['bonePit', 'graveForge', 'necropolis'].includes(building.type)) {
       intel = '<p class="note">Deadwalker stronghold — destroying it clears nearby blight and slows undead spawning.</p>';
@@ -1180,6 +1185,8 @@ function buildingCard(building) {
       </div>
       <p class="muted">${building.hp}/${building.maxHp} HP${queueCap && ready ? ` · Queue ${building.queue?.length || 0}/${queueCap}` : ''}</p>
       <p>${escapeHtml(def.text)}</p>
+      ${watch ? `<p class="note"><b>Night volley:</b> ${watch.damage} damage to the nearest dead within ${watch.range} tiles.</p>` : ''}
+      ${mine && building.type === 'city' && state.flags.gatesHeld ? '<p class="note danger"><b>The gates have held once.</b> If the city falls now, the war is lost.</p>' : ''}
       ${yieldText ? `<p class="note"><b>Yields:</b> ${escapeHtml(yieldText)} / turn.</p>` : ''}
       ${intel}
       ${mine ? workMeter(building, def) : ''}
@@ -2285,8 +2292,10 @@ function playEnemyMarch(before, events = []) {
   const deaths = playEnemyStrikes(events, walkEnd);
   for (const prev of before) {
     if (state.units.some((unit) => unit.id === prev.id)) continue;
-    const delay = deaths.get(prev.id) || 0;
-    board.play({ kind: 'fall', type: prev.type, faction: prev.faction, x: prev.x, y: prev.y, duration: 680, delay, ghost: delay > 0 });
+    // Fall where the blow landed: the unit may have moved before it was struck.
+    const death = deaths.get(prev.id);
+    const delay = death?.at || 0;
+    board.play({ kind: 'fall', type: prev.type, faction: prev.faction, x: death?.x ?? prev.x, y: death?.y ?? prev.y, duration: 680, delay, ghost: delay > 0 });
   }
   return visibleMarchAnchor(state, moves);
 }
@@ -2295,7 +2304,7 @@ function playEnemyMarch(before, events = []) {
 // has a visible cause: lunge or arrow, impact, number, and the counterblow.
 function playEnemyStrikes(events, start) {
   const deaths = new Map();
-  const shown = events.filter((event) => event.kind === 'strike' && event.attackerFaction !== 'olundar'
+  const shown = events.filter((event) => event.kind === 'strike' && (event.watch || event.attackerFaction !== 'olundar')
     && (event.targetFaction === 'olundar' || isVisible(state, event.to.x, event.to.y) || isVisible(state, event.from.x, event.from.y)));
   const step = shown.length > 10 ? 150 : 260;
   let at = start + 120;
@@ -2311,19 +2320,19 @@ function playEnemyStrikes(events, start) {
       continue;
     }
     if (!shown.includes(event)) continue;
-    const ranged = Math.abs(event.from.x - event.to.x) + Math.abs(event.from.y - event.to.y) > 1;
+    const ranged = event.watch || Math.abs(event.from.x - event.to.x) + Math.abs(event.from.y - event.to.y) > 1;
     const land = at + (ranged ? 260 : 120);
     const mover = state.units.find((unit) => unit.id === event.attackerId);
     if (mover || event.counterLethal) board.play({ kind: 'strike', unitId: event.attackerId, tx: event.to.x, ty: event.to.y, duration: 360, delay: at });
     if (ranged) board.play({ kind: 'volley', fromX: event.from.x, fromY: event.from.y, x: event.to.x, y: event.to.y, faction: event.attackerFaction, duration: 300, delay: at });
     board.play({ kind: 'impact', x: event.to.x, y: event.to.y, duration: 480, delay: land });
     board.play({ kind: 'damage', x: event.to.x, y: event.to.y, text: `−${event.damage}`, tone: event.targetFaction === 'olundar' ? 'hurt' : 'hit', duration: 900, delay: land });
-    if (event.lethal && event.targetKind === 'unit') deaths.set(event.targetId, land);
+    if (event.lethal && event.targetKind === 'unit') deaths.set(event.targetId, { at: land, ...event.to });
     if (event.lethal && event.targetFaction === 'olundar') setTimeout(() => board.shake(1), land);
     if (event.counter > 0) {
       board.play({ kind: 'impact', x: event.from.x, y: event.from.y, duration: 420, delay: land + 160 });
       board.play({ kind: 'damage', x: event.from.x, y: event.from.y, text: `−${event.counter}`, tone: event.attackerFaction === 'olundar' ? 'hurt' : 'hit', duration: 900, delay: land + 160 });
-      if (event.counterLethal) deaths.set(event.attackerId, land + 160);
+      if (event.counterLethal) deaths.set(event.attackerId, { at: land + 160, ...event.from });
     }
     if (cues < 6) {
       cues += 1;
@@ -2360,9 +2369,13 @@ function turnBanner(events) {
   let subtitle = '';
   let tone = 'info';
   const broken = events.find((event) => event.kind === 'broken');
-  if (broken) {
-    subtitle = 'The marches falter. No more dead will rise';
-    tone = 'good';
+  const gates = events.find((event) => event.kind === 'gates');
+  if (gates) {
+    subtitle = `The gates hold at ${gates.hp} HP. They will not hold twice`;
+    tone = 'danger';
+  } else if (broken) {
+    subtitle = broken.count ? `The Last March: ${broken.count} dead turn on Olundar Prime` : 'The Last March begins. Break the Portal';
+    tone = 'danger';
   } else if (captain) {
     subtitle = `${captain.name} falls. A laurel is won`;
     tone = 'good';
@@ -2370,7 +2383,9 @@ function turnBanner(events) {
     subtitle = `The march surges: ${surge.count} dead strike together`;
     tone = 'danger';
   } else if (march) {
-    subtitle = march.captain
+    subtitle = state.deadwalker?.lastMarch
+      ? `The Portal pours out ${march.count} more dead`
+      : march.captain
       ? `${march.captain} leads ${march.count} dead against ${march.targetName || 'the capital'}`
       : `The Hollow Crown sends ${march.count} dead against ${march.targetName || 'the capital'}`;
     tone = 'danger';
@@ -2401,7 +2416,7 @@ function nightReport(events) {
     if (event.targetFaction === 'olundar' && event.counterLethal) felled += 1;
   }
   const parts = [];
-  if (wounds) parts.push(`the line takes ${wounds} wounds${lost ? `, ${lost} fall` : ''}`);
+  if (wounds) parts.push(`the line takes ${wounds} ${wounds === 1 ? 'wound' : 'wounds'}${lost ? `, ${lost} fall` : ''}`);
   if (felled) parts.push(`counterblows fell ${felled}`);
   return parts.join(', ');
 }
@@ -2454,8 +2469,8 @@ function arrivalLine(units) {
   const ours = units.filter((unit) => unit.faction === 'olundar');
   const theirs = units.filter((unit) => unit.faction !== 'olundar' && isVisible(state, unit.x, unit.y));
   const parts = [];
-  if (ours.length) parts.push(`${ours.map((unit) => unit.name).join(', ')} musters`);
-  if (theirs.length) parts.push(`${theirs.map((unit) => unit.name).join(', ')} takes the field`);
+  if (ours.length) parts.push(`${ours.map((unit) => unit.name).join(', ')} ${ours.length === 1 ? 'musters' : 'muster'}`);
+  if (theirs.length) parts.push(`${theirs.map((unit) => unit.name).join(', ')} ${theirs.length === 1 ? 'takes' : 'take'} the field`);
   return parts.join('. ');
 }
 
@@ -2505,7 +2520,7 @@ function requestEndTurn() {
   const harvest = harvestLine(beforeStores);
   const arrival = arrivalLine(arrived);
   const works = worksLine(rising);
-  const advance = marched ? `Turn ${state.turn}. ${marched} hosts advance.` : `Turn ${state.turn}.`;
+  const advance = marched ? `Turn ${state.turn}. ${marched} ${marched === 1 ? 'host advances' : 'hosts advance'}.` : `Turn ${state.turn}.`;
   const bits = [advance, ...halts.slice(0, 2).map((item) => item.text)];
   const night = nightReport(events);
   if (night) bits.push(`${night.replace(/^./, (c) => c.toUpperCase())}.`);
@@ -2516,7 +2531,7 @@ function requestEndTurn() {
   notice(bits.join(' '), 'good');
   ledgerPulse = new Set(harvest.pulsed);
   if (state.status === 'won') playAudioCue('triumph');
-  else if (state.status === 'lost' || events.some((event) => ['raid', 'march', 'surge'].includes(event.kind))) playAudioCue('warning');
+  else if (state.status === 'lost' || events.some((event) => ['raid', 'march', 'surge', 'gates', 'broken'].includes(event.kind))) playAudioCue('warning');
   else playAudioCue('turn');
   // A company that dropped its standing order needs the player more than anything else.
   const halted = halts.map((item) => state.units.find((unit) => unit.id === item.unitId)).find(Boolean);
@@ -2919,6 +2934,10 @@ function openGuide() {
         <p class="guide-keys"><b>Pincer:</b> a melee blow lands for +2 when a friend stands on the foe's far side. The dead can do it to you.</p>
         <p class="guide-keys"><b>War arts:</b> every company knows one. It takes the place of a strike and then needs a few turns to recover.</p>
         <p class="guide-keys"><b>Captains:</b> each march follows a named captain under a red crown who strengthens the dead around it. Fell it and you choose a laurel, a strength that lasts the campaign.</p>
+        <p class="guide-keys"><b>Marches:</b> the living houses let them pass. A house with a Survival Pact fights them on the road.</p>
+        <p class="guide-keys"><b>Home:</b> Olundar Prime and each finished Watchtower shoot the nearest dead every night. Barrows keep opening near home, and larger armies wake larger bands, so leave a guard behind.</p>
+        <p class="guide-keys"><b>The gates:</b> once in a campaign, a blow that would take Olundar Prime leaves it standing and arms two levies.</p>
+        <p class="guide-keys"><b>The Last March:</b> when Vorgath falls, the horde turns on Olundar Prime and the Portal pours out more until you break it.</p>
         <p class="guide-keys"><b>Standing orders:</b> marching, exploring, and sentry companies act when you end the turn. They stop and ask for you when a foe draws near.</p>
       </section>
       <section class="guide-sec">

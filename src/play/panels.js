@@ -32,6 +32,7 @@ export function titleHtml(resume) {
         <button type="button" data-title="load">Load</button>
         <button type="button" data-title="guide">How to play</button>
       </div>
+      ${resume ? '' : '<p class="muted title-hint">Take command starts on Standard, which is a hard first war. New campaign offers Chronicle, a gentler one.</p>'}
     </section>
   `;
 }

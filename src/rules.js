@@ -548,6 +548,7 @@ function normalizeDeadwalkerCampaign(state) {
     raidsRisen: Math.max(0, Number(raw.raidsRisen) || 0),
     raid: normalizeBarrowRaid(raw.raid),
     broken: Boolean(raw.broken),
+    ...(raw.broken && Number.isInteger(raw.lastMarch?.next) ? { lastMarch: { turn: Math.max(0, Number(raw.lastMarch.turn) || 0), next: raw.lastMarch.next, sent: Math.max(0, Math.floor(Number(raw.lastMarch.sent) || 0)) } } : {}),
     waveSeq: Math.max(0, Number(raw.waveSeq) || 0),
     waves: Array.isArray(raw.waves)
       ? raw.waves
@@ -564,7 +565,7 @@ function normalizeBarrowRaid(raw) {
   const x = Number(raw.x);
   const y = Number(raw.y);
   if (![turn, x, y].every(Number.isInteger) || !inBounds(x, y)) return null;
-  return { turn, x, y, size: Math.max(1, Math.min(6, Number(raw.size) || 2)) };
+  return { turn, x, y, size: Math.max(1, Math.min(16, Math.floor(Number(raw.size) || 2))), ...(raw.late ? { late: true } : {}) };
 }
 
 function normalizeDiplomacyMemory(state) {
@@ -1279,6 +1280,15 @@ export function getWarCouncil(state) {
     if (ready.length) priorities.push({ tone: 'good', text: `Issue orders to ${ready.length} ready unit${ready.length === 1 ? '' : 's'} before ending the turn.` });
     if (!state.flags.firstAllySeen) priorities.push({ tone: 'info', text: 'Send the scout along the roads to locate living civilizations before diplomacy becomes urgent.' });
     if (!hasOperationalBuilding(state, 'mine') && !state.buildings.some((b) => b.faction === 'olundar' && b.type === 'mine')) priorities.push({ tone: 'info', text: getIronRoute(state).advice });
+    const camp = getDeadwalkerCampaign(state);
+    // Each unshift lands above the last, so these run from least to most urgent.
+    if (homeIsBare(state)) priorities.unshift({ tone: 'danger', text: 'Olundar Prime stands nearly unguarded. Barrows open near home, so keep three companies within reach of the walls.' });
+    if (camp.breaking) priorities.unshift({ tone: 'danger', text: 'Vorgath has fallen. Tonight the horde turns on Olundar Prime. Send companies home, and march the rest on the Bone Portal.' });
+    if (camp.lastMarch) priorities.unshift({ tone: 'danger', text: 'The Last March is on Olundar Prime. Break the Bone Portal to end it, and keep a guard at the walls until it falls.' });
+    const seat = olundarCapital(state);
+    if (seat && state.flags.gatesHeld === state.turn) priorities.unshift({ tone: 'danger', text: `The gates held, and ${seat.name} stands at ${seat.hp} HP. They will not hold again: clear the dead from the walls now.` });
+    const tower = watchSite(state);
+    if (tower) priorities.push({ tone: 'info', text: `Raise a Signal Watchtower at ${tower.x},${tower.y}. It shoots the dead that come within ${HOME_WATCH.watchtower.range} tiles, every night.` });
     if (!hasOperationalBuilding(state, 'archeryYard')) priorities.push({ tone: 'info', text: 'Build an Archery Yard before the first major Deadwalker push reaches your roads.' });
     if (discoveredLiving > 0 && !Object.values(faction.pacts).some(Boolean)) priorities.push({ tone: 'info', text: 'Turn first contact into a Survival Pact for shared vision and emergency aid.' });
     if (knownDead && !hasOperationalBuilding(state, 'workshop')) priorities.push({ tone: 'danger', text: 'Deadwalker infrastructure is known. Prepare a Siege Workshop and onagers before entering blight.' });
@@ -1907,7 +1917,7 @@ export function getSiegeOperations(state) {
       label: 'Kill Vorgath the Hollow Crown',
       done: state.flags.bossSlain,
       tone: state.flags.bossSlain ? 'good' : boss && isRevealed(state, boss.x, boss.y) ? 'danger' : 'locked',
-      detail: state.flags.bossSlain ? 'The Hollow Crown is dead. The portal can no longer reform under his command.' : boss && isRevealed(state, boss.x, boss.y) ? 'Vorgath is located. Bring ranged support, line infantry, and siege cover.' : 'Scout the eastern blight until Vorgath is visible.'
+      detail: state.flags.bossSlain ? 'The Hollow Crown is dead. The portal can no longer reform under his command.' : boss && isRevealed(state, boss.x, boss.y) ? 'Vorgath is located. Leave a guard at home: when he falls, the horde turns on Olundar Prime. Bring ranged support, line infantry, and siege cover.' : 'Scout the eastern blight until Vorgath is visible.'
     },
     {
       id: 'portal',
@@ -2635,6 +2645,33 @@ function spawnOlundarUnitAtCapital(state, unitType, name) {
   return spawn ? welcomeCompany(state, addUnit(state, unitType, 'olundar', spawn.x, spawn.y, { name })) : null;
 }
 
+// Where a first watchtower would guard the capital: open ground two tiles out, nearest the
+// middle of the map, which is where the marches come from.
+function watchSite(state) {
+  const capital = olundarCapital(state);
+  if (!capital || state.turn < WATCH_ADVICE_TURN) return null;
+  if (state.buildings.some((b) => b.faction === 'olundar' && b.type === 'watchtower' && manhattan(b.x, b.y, capital.x, capital.y) <= 4)) return null;
+  let best = null;
+  for (let y = capital.y - 2; y <= capital.y + 2; y += 1) {
+    for (let x = capital.x - 2; x <= capital.x + 2; x += 1) {
+      if (manhattan(x, y, capital.x, capital.y) !== 2 || !canBuildOn(state, 'watchtower', x, y).ok) continue;
+      const score = manhattan(x, y, MAP_WIDTH / 2, MAP_HEIGHT / 2);
+      if (!best || score < best.score) best = { x, y, score };
+    }
+  }
+  return best;
+}
+const WATCH_ADVICE_TURN = 5;
+
+function homeIsBare(state) {
+  const capital = olundarCapital(state);
+  const later = raidConfigFor(state).later;
+  const camp = state.deadwalker;
+  if (!capital || !later || state.turn < later.first - 2 || (camp?.broken && !camp.lastMarch)) return false;
+  const companies = state.units.filter((u) => u.faction === 'olundar' && u.type !== 'engineer' && u.type !== 'scout');
+  return companies.length >= 6 && companies.filter((u) => manhattan(u.x, u.y, capital.x, capital.y) <= 5).length < 3;
+}
+
 function councilHeadline(state, knownDead) {
   if (state.status === 'won') return 'Victory Council';
   if (state.status === 'lost') return 'After-Action Council';
@@ -2687,6 +2724,9 @@ export function getDeadwalkerCampaign(state) {
     raid: getBarrowRaid(state),
     waves: getMarchWaves(state),
     broken: Boolean(state.flags.bossSlain),
+    // Vorgath fell this turn and the horde has not turned yet.
+    breaking: Boolean(state.flags.bossSlain) && !camp.broken && state.status === 'playing',
+    lastMarch: camp.lastMarch ? { turnsLeft: Math.max(1, camp.lastMarch.next - state.turn), marching: marchers.length } : null,
     remaining: state.units.filter((unit) => unit.faction === 'dead').length,
     summary
   };
@@ -3807,6 +3847,34 @@ function recordStrike(state, strike) {
   recordTurnEvent(state, { kind: 'strike', ...strike });
 }
 
+// Once in a campaign, the night that would take Olundar Prime stops at its gates. The city
+// stands at LAST_STAND_HP until dawn and its people arm themselves, so the player always
+// gets one turn to answer before the war can be lost.
+export const LAST_STAND_HP = 15;
+const LAST_STAND_LEVY = 2;
+
+function gatesWouldHold(state, building, hpAfter) {
+  if (building.type !== 'city' || building.faction !== 'olundar') return false;
+  const held = state.flags.gatesHeld || 0;
+  if (held === state.turn) return hpAfter < LAST_STAND_HP;
+  return !held && hpAfter <= 0;
+}
+
+function holdTheGates(state, city) {
+  const first = !state.flags.gatesHeld;
+  city.hp = Math.min(city.maxHp, LAST_STAND_HP);
+  if (!first) return;
+  state.flags.gatesHeld = state.turn;
+  let armed = 0;
+  for (; armed < LAST_STAND_LEVY; armed += 1) {
+    const spot = findSpawnNear(state, city.x, city.y, 'olundar');
+    if (!spot) break;
+    welcomeCompany(state, addUnit(state, 'spearGuard', 'olundar', spot.x, spot.y, { name: 'Gate Levy' }));
+  }
+  addMessage(state, `The gates of ${city.name} hold at ${city.hp} HP${armed ? `, and ${armed} levies take up arms` : ''}. They will not hold a second time.`, 'danger');
+  recordTurnEvent(state, { kind: 'gates', x: city.x, y: city.y, hp: city.hp, count: armed });
+}
+
 export function forecastBuildingAttack(state, attackerId, buildingId) {
   const attacker = state.units.find((u) => u.id === attackerId);
   const building = state.buildings.find((b) => b.id === buildingId);
@@ -3820,7 +3888,8 @@ export function forecastBuildingAttack(state, attackerId, buildingId) {
   const targetHpBefore = building.hp;
   const rawTargetHpAfter = targetHpBefore - damage;
   const portalReforms = building.type === 'portal' && !state.flags.bossSlain && rawTargetHpAfter <= 0;
-  const targetHpAfter = portalReforms ? 10 : Math.max(0, rawTargetHpAfter);
+  const gatesHold = gatesWouldHold(state, building, rawTargetHpAfter);
+  const targetHpAfter = portalReforms ? 10 : gatesHold ? LAST_STAND_HP : Math.max(0, rawTargetHpAfter);
   return {
     ok: true,
     type: 'building',
@@ -3834,12 +3903,13 @@ export function forecastBuildingAttack(state, attackerId, buildingId) {
     targetHpBefore,
     targetHpAfter,
     rawTargetHpAfter,
-    lethal: rawTargetHpAfter <= 0 && !portalReforms,
+    lethal: rawTargetHpAfter <= 0 && !portalReforms && !gatesHold,
     portalReforms,
+    gatesHold,
     distance,
     range: def.range,
     siege: def.tags.includes('siege'),
-    note: portalReforms ? 'The portal reforms until Vorgath is slain.' : rawTargetHpAfter <= 0 ? `${building.name} will fall.` : `${building.name} remains at ${targetHpAfter} HP.`
+    note: portalReforms ? 'The portal reforms until Vorgath is slain.' : gatesHold ? 'The gates will hold this once.' : rawTargetHpAfter <= 0 ? `${building.name} will fall.` : `${building.name} remains at ${targetHpAfter} HP.`
   };
 }
 
@@ -3853,7 +3923,8 @@ export function attackBuilding(state, attackerId, buildingId) {
   const targetY = building.y;
   const targetDestroyed = forecast.lethal && !forecast.portalReforms;
   const from = { x: attacker.x, y: attacker.y };
-  building.hp -= damage;
+  if (forecast.gatesHold) holdTheGates(state, building);
+  else building.hp -= damage;
   attacker.hasActed = true;
   delete attacker.order;
   const promotion = grantXp(state, attacker, targetDestroyed ? 2 : 1);
@@ -4646,6 +4717,7 @@ export function endTurn(state) {
   processBlight(state);
   processOlundarRecovery(state);
   runNonPlayerTurns(state);
+  runHomeWatch(state);
   resetActions(state);
   updateVisibility(state);
   updateAftermathMissions(state);
@@ -4907,6 +4979,47 @@ function enemyAdjacent(state, unit) {
   return state.units.some((other) => isEnemy(state, unit.faction, other.faction) && manhattan(unit.x, unit.y, other.x, other.y) <= 1);
 }
 
+// Olundar's city and its watchtowers loose on the nearest dead in reach each night, as the
+// deadworks do to the living. Raising a tier adds 1 damage.
+const HOME_WATCH = { city: { range: 2, damage: 3 }, watchtower: { range: 3, damage: 3 } };
+
+export function homeWatchFor(building) {
+  const watch = building?.faction === 'olundar' && building.turnsLeft <= 0 ? HOME_WATCH[building.type] : null;
+  return watch ? { range: watch.range, damage: watch.damage + (building.upgraded || 0) } : null;
+}
+
+function runHomeWatch(state) {
+  if (state.status !== 'playing') return;
+  for (const building of [...state.buildings]) {
+    const watch = homeWatchFor(building);
+    if (!watch) continue;
+    const foe = state.units
+      .filter((unit) => unit.faction === 'dead' && manhattan(unit.x, unit.y, building.x, building.y) <= watch.range)
+      .sort((a, b) => manhattan(a.x, a.y, building.x, building.y) - manhattan(b.x, b.y, building.x, building.y) || a.hp - b.hp || numericId(a.id) - numericId(b.id))[0];
+    if (!foe) continue;
+    foe.hp -= watch.damage;
+    const lethal = foe.hp <= 0;
+    recordStrike(state, {
+      attackerId: building.id,
+      attackerFaction: 'olundar',
+      watch: true,
+      from: { x: building.x, y: building.y },
+      to: { x: foe.x, y: foe.y },
+      targetId: foe.id,
+      targetFaction: foe.faction,
+      targetType: foe.type,
+      targetKind: 'unit',
+      damage: watch.damage,
+      lethal,
+      counter: 0
+    });
+    if (!lethal) continue;
+    removeUnit(state, foe.id, 'olundar');
+    claimSpoils(state, foe.type);
+    addMessage(state, `${building.name} brings down ${foe.name}.`, 'good');
+  }
+}
+
 function runNonPlayerTurns(state) {
   runDeadwalkerTurn(state);
   for (const factionId of ['dawn', 'veyr', 'mire']) runLivingAiTurn(state, factionId);
@@ -4915,10 +5028,14 @@ function runNonPlayerTurns(state) {
 function runDeadwalkerTurn(state) {
   const deadBuildings = state.buildings.filter((b) => b.faction === 'dead' && b.turnsLeft <= 0);
   const pressure = deadwalkerPressureFor(state);
-  // With the Hollow Crown slain the horde loses its will: no marches, no new
-  // deadwork, and no new dead. The last act is a siege with a finish line.
+  // With the Hollow Crown slain no new deadwork rises and no captain leads. The last act
+  // is a race: break the Portal before the masterless horde breaks Olundar Prime.
   const broken = Boolean(state.flags.bossSlain);
-  if (broken) breakTheMarches(state);
+  if (broken) {
+    beginLastMarch(state);
+    advanceLastMarch(state);
+    if (state.deadwalker.lastMarch) advanceBarrowRaids(state);
+  }
   if (!broken && state.turn >= pressure.startTurn && state.turn % pressure.thrallEvery === 0) spawnUndeadFrom(state, 'portal', 'boneThrall');
   if (!broken && state.turn >= pressure.startTurn && state.turn % pressure.archerEvery === 0) spawnUndeadFrom(state, 'portal', 'corpseArcher');
   if (!broken && state.turn >= pressure.startTurn && state.turn % pressure.knightEvery === 0) spawnUndeadFrom(state, 'graveForge', 'graveKnight');
@@ -4968,7 +5085,8 @@ function runDeadwalkerTurn(state) {
   for (const building of deadBuildings) {
     const target = nearestLivingTarget(state, building.x, building.y, 2);
     if (target && target.kind === 'building' && building.type !== 'bonePit') {
-      target.ref.hp -= 2;
+      if (gatesWouldHold(state, target.ref, target.ref.hp - 2)) holdTheGates(state, target.ref);
+      else target.ref.hp -= 2;
       recordStrike(state, {
         attackerId: building.id,
         attackerFaction: 'dead',
@@ -5025,23 +5143,70 @@ function nameCaptain(state, waveId, config, camp) {
   return captain;
 }
 
-function breakTheMarches(state) {
+// When Vorgath falls nothing holds the dead back. The nearest of them turn on Olundar Prime
+// at once, and the open Portal pours out more until it is broken. The war ends as a race.
+function lastMarchHorde(state) {
+  const capital = olundarCapital(state);
+  if (!capital) return new Set();
+  return new Set(state.units
+    .filter((unit) => unit.faction === 'dead')
+    .sort((a, b) => manhattan(a.x, a.y, capital.x, capital.y) - manhattan(b.x, b.y, capital.x, capital.y) || numericId(a.id) - numericId(b.id))
+    .slice(0, lastMarchConfigFor(state).horde)
+    .map((unit) => unit.id));
+}
+
+// The dead that will move as marchers on the next End turn. On the day Vorgath falls that is
+// the horde about to turn, so the danger zone can show it before it does.
+export function marchersTonight(state) {
+  if (state.flags.bossSlain && state.deadwalker && !state.deadwalker.broken) return lastMarchHorde(state);
+  return new Set(state.units.filter((unit) => unit.faction === 'dead' && unit.march).map((unit) => unit.id));
+}
+
+function beginLastMarch(state) {
   const camp = state.deadwalker;
-  if (camp?.broken) return;
-  let faltered = 0;
+  if (!camp || camp.broken) return;
+  const config = lastMarchConfigFor(state);
+  camp.broken = true;
+  camp.waves = [];
+  const horde = lastMarchHorde(state);
   for (const unit of state.units) {
-    if (unit.faction !== 'dead' || !unit.march) continue;
-    unit.march = false;
+    if (unit.faction !== 'dead') continue;
+    unit.march = horde.has(unit.id);
     unit.wave = 0;
-    faltered += 1;
+    unit.flanked = false;
+    delete unit.marchTargetId;
   }
-  if (camp) {
-    camp.broken = true;
-    camp.waves = [];
-    camp.raid = null;
+  const turned = horde.size;
+  camp.lastMarch = { turn: state.turn, next: state.turn + config.every, sent: 0 };
+  addMessage(state, `The Last March: with Vorgath slain, ${turned} masterless dead turn on Olundar Prime, and the Bone Portal will pour out more until it is broken.`, 'danger');
+  recordTurnEvent(state, { kind: 'broken', count: turned });
+}
+
+function lastMarchConfigFor(state) {
+  const preset = DIFFICULTY_PRESETS[state.campaign.difficultyId]?.lastMarch || DIFFICULTY_PRESETS.standard.lastMarch;
+  return { ...preset };
+}
+
+function advanceLastMarch(state) {
+  const last = state.deadwalker?.lastMarch;
+  const portal = state.buildings.find((b) => b.type === 'portal' && b.faction === 'dead');
+  if (!last || !portal || state.turn < last.next) return;
+  const config = lastMarchConfigFor(state);
+  const size = Math.min(config.cap, config.size + Math.floor(last.sent * config.growth));
+  const ranks = marchComposition(state.deadwalker.menace);
+  let poured = 0;
+  for (; poured < size; poured += 1) {
+    const spawn = findSpawnNear(state, portal.x, portal.y, 'dead');
+    if (!spawn) break;
+    const unit = addUnit(state, ranks[poured % ranks.length], 'dead', spawn.x, spawn.y);
+    unit.march = true;
+    unit.wave = 0;
   }
-  addMessage(state, `With the Hollow Crown slain, the marches falter${faltered ? `: ${faltered} dead lose their road to Olundar Prime` : ''}. No new deadwork rises and no new dead are raised. Break the Bone Portal.`, 'good');
-  recordTurnEvent(state, { kind: 'broken', count: faltered });
+  last.sent += 1;
+  last.next = state.turn + config.every;
+  if (!poured) return;
+  addMessage(state, `The Bone Portal pours out ${poured} more dead. They make for Olundar Prime.`, 'danger');
+  recordTurnEvent(state, { kind: 'march', count: poured, captain: null, targetName: null });
 }
 
 function olundarCapital(state) {
@@ -5126,10 +5291,10 @@ function dispatchDeadwalkerMarch(state, config, camp) {
   const marchGoal = raidTarget || capital;
   const flankLane = hasTrial(state, 'raiders') && camp.marchesSent >= 1 ? (camp.marchesSent % 2 === 1 ? -1 : 1) : 0;
   const rally = marchRallyPoint(state, origin || marchGoal, marchGoal, flankLane);
-  // A new march that rallies where another still gathers swells that wave instead.
-  const joining = rally ? (camp.waves || []).find((wave) => !wave.surged && manhattan(wave.x, wave.y, rally.x, rally.y) <= 2) : null;
-  if (!joining) camp.waveSeq = (camp.waveSeq || 0) + 1;
-  const waveId = joining ? joining.id : camp.waveSeq;
+  // Every march is its own wave, even when two gather on the same ground. Fresh ranks from
+  // across the map would otherwise hold up the wave already waiting there.
+  camp.waveSeq = (camp.waveSeq || 0) + 1;
+  const waveId = camp.waveSeq;
   const enlist = (unit) => {
     unit.march = true;
     unit.wave = waveId;
@@ -5167,11 +5332,15 @@ function dispatchDeadwalkerMarch(state, config, camp) {
     const goalName = raidTarget ? raidTarget.name : 'Olundar Prime';
     const captain = nameCaptain(state, waveId, config, camp);
     const lead = captain ? ` under ${captain.name} (${CAPTAIN_TRAITS[captain.captain.trait].name})` : '';
-    if (rally && !joining) {
+    if (rally) {
       camp.waves = [...(camp.waves || []).filter((wave) => !wave.surged), { id: waveId, x: rally.x, y: rally.y, turn: state.turn, surged: false, targetName: raidTarget ? raidTarget.name : null }].slice(-4);
     }
     addMessage(state, `The Hollow Crown marshals a march of ${mustered} dead${lead} toward ${goalName}.${rally && isRevealed(state, rally.x, rally.y) ? ` It will gather at ${rally.x},${rally.y} before it strikes.` : ' It will gather before it strikes.'}`, 'danger');
     recordTurnEvent(state, { kind: 'march', count: mustered, captain: captain?.name || null, targetName: raidTarget ? raidTarget.name : null });
+    if (!state.flags.housesToldAside) {
+      state.flags.housesToldAside = true;
+      addMessage(state, 'The living houses bar their gates and let the marches pass. Only a house sworn to you by Survival Pact will stand in their road.', 'info');
+    }
   }
   return mustered;
 }
@@ -5180,7 +5349,7 @@ function dispatchDeadwalkerMarch(state, config, camp) {
 // once most of the wave has arrived (or the Crown tires of waiting). A wave that
 // lands at once is a real assault; a trickle is only a kill zone.
 const WAVE_RALLY_DISTANCE = 9;
-const WAVE_PATIENCE = 12;
+const WAVE_PATIENCE = 18;
 
 function marchRallyPoint(state, origin, capital, flankLane = 0) {
   const walker = { id: 'rally', type: 'boneThrall', faction: 'dead', x: origin.x, y: origin.y };
@@ -5273,7 +5442,9 @@ function advanceBarrowRaids(state) {
     for (let index = 0; index < raid.size; index += 1) {
       const spot = findSpawnNear(state, raid.x, raid.y, 'dead') || (!unitAt(state, raid.x, raid.y) ? { x: raid.x, y: raid.y } : null);
       if (!spot) break;
-      const type = index === raid.size - 1 && wave >= 2 ? (wave >= 3 ? 'graveKnight' : 'corpseArcher') : 'boneThrall';
+      const type = raid.late
+        ? LATE_RAID_RANKS[index % LATE_RAID_RANKS.length]
+        : index === raid.size - 1 && wave >= 2 ? (wave >= 3 ? 'graveKnight' : 'corpseArcher') : 'boneThrall';
       const unit = addUnit(state, type, 'dead', spot.x, spot.y);
       unit.march = true;
       unit.raid = true;
@@ -5285,21 +5456,42 @@ function advanceBarrowRaids(state) {
     }
   }
   const next = config.turns.find((turn) => turn === state.turn + 1);
-  if (next && !camp.raid) {
-    const site = chooseBarrowSite(state, capital);
+  const late = next ? null : lateRaidDue(state, config);
+  if ((next || late) && !camp.raid) {
+    const site = chooseBarrowSite(state, capital, Boolean(late));
     if (site) {
-      camp.raid = { turn: next, x: site.x, y: site.y, size: config.size || 2 };
+      camp.raid = late
+        ? { turn: state.turn + 1, x: site.x, y: site.y, size: late, late: true }
+        : { turn: next, x: site.x, y: site.y, size: config.size || 2 };
       revealRadius(state, site.x, site.y, 1);
-      addMessage(state, `The old barrows stir at ${site.x},${site.y}. Grave-dead will rise there next turn.`, 'danger');
+      addMessage(state, `The old barrows stir at ${site.x},${site.y}. ${camp.raid.size} grave-dead will rise there next turn.`, 'danger');
     }
   }
   return camp.raid;
 }
 
-function chooseBarrowSite(state, capital) {
+// Once the early raids are spent, barrows keep opening near home at a slow beat, so an army
+// that marches east must still leave someone behind. They open faster in the Last March.
+const LATE_RAID_RANKS = ['boneThrall', 'graveKnight', 'corpseArcher'];
+const RAID_PER_COMPANY = 0.6;
+function lateRaidDue(state, config) {
+  const later = config.later;
+  if (!later) return 0;
+  const last = state.deadwalker.lastMarch;
+  const [first, every] = last ? [last.turn + 1, Math.ceil(later.every / 2)] : [later.first, later.every];
+  const beat = state.turn + 1 - first;
+  if (beat < 0 || beat % every !== 0) return 0;
+  const swell = Math.max(0, state.turn + 1 - later.first) / later.every;
+  // The barrows wake to the tramp of armies: a small realm draws a small band.
+  const companies = state.units.filter((unit) => unit.faction === 'olundar').length;
+  const drawn = Math.max(2, Math.ceil(companies * RAID_PER_COMPANY));
+  return Math.floor(Math.min(later.cap, drawn, later.size + later.growth * swell));
+}
+
+function chooseBarrowSite(state, capital, anySide = false) {
   const portal = state.buildings.find((b) => b.faction === 'dead' && b.type === 'portal');
-  const towardX = portal ? Math.sign(portal.x - capital.x) : 1;
-  const towardY = portal ? Math.sign(portal.y - capital.y) : 0;
+  const towardX = anySide ? 0 : portal ? Math.sign(portal.x - capital.x) : 1;
+  const towardY = anySide || !portal ? 0 : Math.sign(portal.y - capital.y);
   const phantom = { id: 'barrow', type: 'boneThrall', faction: 'dead', x: capital.x, y: capital.y };
   const options = [];
   for (let y = capital.y - 9; y <= capital.y + 9; y += 1) {
@@ -5342,7 +5534,7 @@ function olundarFieldArmy(state) {
 // marcher per five companies, at most three beyond the difficulty cap), and a wall
 // of archers draws armored grave knights. Turtling buys time, never safety.
 function marchSizeFor(state, config, camp) {
-  const base = Math.min(config.cap || Infinity, config.size + config.growth * camp.marchesSent);
+  const base = Math.floor(Math.min(config.cap || Infinity, config.size + config.growth * camp.marchesSent));
   const answer = Math.min(3, Math.floor(olundarFieldArmy(state).total / 5));
   return base + answer;
 }
@@ -5373,11 +5565,14 @@ function deadwalkerMarchPlan(state, unit, capital) {
   return { mode: 'flank', target: deadwalkerFlankTarget(state, unit, capital) || capital };
 }
 
+const RETREAT_REACH = 6;
 function woundedDeadwalkerRetreatTarget(state, unit) {
   const maxHp = unit.maxHp || getUnitDef(unit)?.hp || 1;
   if (unit.hp > Math.ceil(maxHp * 0.35)) return null;
+  // Only bones that can reach a deadwork soon turn back. The rest press on, or a march would
+  // bleed away into stragglers limping across the whole map.
   return state.buildings
-    .filter((building) => building.faction === 'dead' && building.turnsLeft <= 0)
+    .filter((building) => building.faction === 'dead' && building.turnsLeft <= 0 && manhattan(unit.x, unit.y, building.x, building.y) <= RETREAT_REACH)
     .map((building) => ({ kind: 'building', ref: building, x: building.x, y: building.y, dist: manhattan(unit.x, unit.y, building.x, building.y) }))
     .sort((a, b) => a.dist - b.dist)[0] || null;
 }
@@ -5611,7 +5806,7 @@ function runLivingAiTurn(state, factionId) {
       }
       continue;
     }
-    const deadTarget = nearestTargetFaction(state, unit.x, unit.y, 'dead', relation > 15 ? 14 : 8);
+    const deadTarget = nearestTargetFaction(state, unit.x, unit.y, 'dead', relation > 15 ? 14 : 8, factionId);
     if (deadTarget) {
       aiMoveToward(state, unit, deadTarget.x, deadTarget.y);
       aiTryAttack(state, unit);
@@ -5655,7 +5850,7 @@ function factionWarAimTarget(state, unit, factionId, aimId) {
       || (holding ? { ...holding, holdRadius: 1 } : null);
   }
   if (aimId === 'veyrRaid') {
-    return nearestDeadwalkerStructure(state, unit.x, unit.y, 34) || nearestTargetFaction(state, unit.x, unit.y, 'dead', 34);
+    return nearestDeadwalkerStructure(state, unit.x, unit.y, 34) || nearestTargetFaction(state, unit.x, unit.y, 'dead', 34, factionId);
   }
   if (aimId === 'mireScout') {
     return nearestDeadwalkerStructure(state, unit.x, unit.y, 44) || easternScoutTarget(state, unit.x, unit.y);
@@ -5736,12 +5931,18 @@ function coalitionInterceptCacheKey(state) {
   return `${state.turn}|${seen}|${orders}|${pieces}`;
 }
 
+const INTERCEPT_WATCH = 6;
 function fieldOrderInterceptTarget(state, unit, orderId) {
   if (!['reinforceCapital', 'defendRoads'].includes(orderId)) return null;
   const capital = olundarCapital(state);
   if (!capital) return null;
   const candidates = [];
-  for (const marcher of state.units.filter((target) => target.faction === 'dead' && target.march)) {
+  // Only the marchers closest to the capital matter to its defenders, and each costs a route.
+  const nearest = state.units
+    .filter((target) => target.faction === 'dead' && target.march)
+    .sort((a, b) => manhattan(a.x, a.y, capital.x, capital.y) - manhattan(b.x, b.y, capital.x, capital.y) || numericId(a.id) - numericId(b.id))
+    .slice(0, INTERCEPT_WATCH);
+  for (const marcher of nearest) {
     const goal = openApproachTile(state, marcher, capital.x, capital.y);
     if (!goal) continue;
     const route = findPath(state, marcher, goal.x, goal.y, Infinity);
@@ -5790,7 +5991,7 @@ function nearestThreatToFactionAssets(state, x, y, factionId, protectRadius) {
   ];
   if (!assets.length) return null;
   return [
-    ...state.units.filter((unit) => unit.faction === 'dead'),
+    ...state.units.filter((unit) => unit.faction === 'dead' && !standsAside(state, factionId, unit)),
     ...state.buildings.filter((building) => building.faction === 'dead')
   ]
     .filter((threat) => assets.some((asset) => manhattan(threat.x, threat.y, asset.x, asset.y) <= protectRadius))
@@ -5809,13 +6010,22 @@ function marchQuarry(state) {
   return ['olundar', ...['dawn', 'veyr', 'mire'].filter((id) => state.factions.olundar?.pacts?.[id])];
 }
 
+// A march has one quarry, and the living houses know it. A house with no Survival Pact bars
+// its gates and lets the marchers by, unless they have turned on it. Pact allies fight.
+function standsAside(state, factionId, foe) {
+  if (!LIVING_DIPLOMACY_FACTIONS.includes(factionId) || foe.faction !== 'dead' || !foe.march) return false;
+  if (state.factions.olundar.pacts?.[factionId]) return false;
+  return !(foe.brawlTurn >= state.turn - 2);
+}
+
 function aiTryAttack(state, unit, options = {}) {
   const def = getUnitDef(unit);
   const allowed = (faction) => !options.onlyFactions || options.onlyFactions.includes(faction);
   const enemyUnit = state.units
-    .filter((target) => allowed(target.faction) && isEnemy(state, unit.faction, target.faction) && manhattan(unit.x, unit.y, target.x, target.y) <= def.range)
+    .filter((target) => allowed(target.faction) && !standsAside(state, unit.faction, target) && isEnemy(state, unit.faction, target.faction) && manhattan(unit.x, unit.y, target.x, target.y) <= def.range)
     .sort((a, b) => aiAttackPriorityScore(b, options) - aiAttackPriorityScore(a, options) || a.hp - b.hp)[0];
   if (enemyUnit) {
+    if (unit.march && !marchQuarry(state).includes(enemyUnit.faction)) unit.brawlTurn = state.turn;
     attackUnit(state, unit.id, enemyUnit.id);
     return true;
   }
@@ -5823,6 +6033,7 @@ function aiTryAttack(state, unit, options = {}) {
     .filter((target) => allowed(target.faction) && isEnemy(state, unit.faction, target.faction) && manhattan(unit.x, unit.y, target.x, target.y) <= def.range)
     .sort((a, b) => a.hp - b.hp)[0];
   if (enemyBuilding) {
+    if (unit.march && !marchQuarry(state).includes(enemyBuilding.faction)) unit.brawlTurn = state.turn;
     attackBuilding(state, unit.id, enemyBuilding.id);
     return true;
   }
@@ -5862,10 +6073,10 @@ function nearestLivingTarget(state, x, y, maxDistance = Infinity) {
   return options.filter((o) => o.dist <= maxDistance).sort((a, b) => a.dist - b.dist)[0] || null;
 }
 
-function nearestTargetFaction(state, x, y, factionId, maxDistance = Infinity) {
+function nearestTargetFaction(state, x, y, factionId, maxDistance = Infinity, hunter = null) {
   const options = [];
   for (const unit of state.units) {
-    if (unit.faction === factionId) options.push({ kind: 'unit', ref: unit, x: unit.x, y: unit.y, dist: manhattan(x, y, unit.x, unit.y) });
+    if (unit.faction === factionId && !(hunter && standsAside(state, hunter, unit))) options.push({ kind: 'unit', ref: unit, x: unit.x, y: unit.y, dist: manhattan(x, y, unit.x, unit.y) });
   }
   for (const building of state.buildings) {
     if (building.faction === factionId) options.push({ kind: 'building', ref: building, x: building.x, y: building.y, dist: manhattan(x, y, building.x, building.y) });

@@ -82,7 +82,8 @@ import {
   forecastWarArt,
   useWarArt,
   warArtStatus,
-  strikeModifiers
+  strikeModifiers,
+  homeWatchFor
 } from '../src/rules.js';
 import { dangerZone, movementField, plannedYieldLabel } from '../src/play/board.js';
 import { chooseLaurel, offerLaurel, pendingLaurel } from '../src/laurels.js';
@@ -2041,7 +2042,7 @@ check('marches gather into waves and the board stays light on old devices', () =
   const reloaded = deserializeState(serializeState(state));
   assert(getMarchWaves(reloaded).some((item) => item.id === wave.id), 'A gathering wave should survive save and load.');
   let surged = false;
-  for (let turn = 0; turn < 14 && !surged; turn += 1) {
+  for (let turn = 0; turn < 19 && !surged; turn += 1) {
     endTurn(reloaded);
     surged = reloaded.turnEvents.some((event) => event.kind === 'surge');
   }
@@ -2057,7 +2058,7 @@ check('marches gather into waves and the board stays light on old devices', () =
   assert(play.includes('function turnBanner') && play.includes('function playCollapses'), 'The turn should open on a banner and razed works should collapse.');
 });
 
-check('every company can step into hard ground, and Vorgath\'s death breaks the horde', () => {
+check('every company can step into hard ground, and Vorgath\'s death starts the Last March', () => {
   const state = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-hard-ground' });
   const legion = addUnit(state, 'legionary', 'olundar', 30, 20);
   for (const [x, y] of [[30, 20], [31, 20]]) state.units = state.units.filter((unit) => unit.id === legion.id || unit.x !== x || unit.y !== y);
@@ -2078,14 +2079,32 @@ check('every company can step into hard ground, and Vorgath\'s death breaks the 
   updateVisibility(siege);
   const slay = attackUnit(siege, hunter.id, boss.id);
   assert(slay.ok && slay.targetDestroyed && siege.flags.bossSlain, 'The hunter should slay Vorgath.');
-  const deadBefore = siege.units.filter((unit) => unit.faction === 'dead').length;
   const worksBefore = siege.buildings.filter((building) => building.faction === 'dead').length;
   const stray = tileAt(siege, 12, 26);
   stray.terrain = 'blight';
   stray.blight = 5;
-  for (let turn = 0; turn < 12; turn += 1) endTurn(siege);
-  assert(!siege.units.some((unit) => unit.faction === 'dead' && unit.march), 'Marches should falter once the Hollow Crown is slain.');
-  assert(siege.units.filter((unit) => unit.faction === 'dead').length <= deadBefore, 'No new dead should rise after Vorgath falls.');
+  assert(getDeadwalkerCampaign(siege).breaking && /Tonight the horde turns/.test(getWarCouncil(siege).priorities.map((item) => item.text).join(' ')), 'The council should warn of the Last March before it begins.');
+  const siegeCity = siege.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
+  siegeCity.hp = siegeCity.maxHp = 100000;
+  endTurn(siege);
+  const first = getDeadwalkerCampaign(siege).lastMarch;
+  assert(first && first.turnsLeft > 0 && siege.units.some((unit) => unit.faction === 'dead' && unit.march), 'The horde should turn on Olundar Prime the night Vorgath falls.');
+  assert(siege.turnEvents.some((event) => event.kind === 'broken' && event.count > 0), 'The finale should be announced.');
+  const mid = deserializeState(serializeState(siege));
+  assert(JSON.stringify(mid.deadwalker) === JSON.stringify(siege.deadwalker), 'The Last March should survive save and load.');
+  let poured = 0;
+  for (let turn = 0; turn < 12; turn += 1) {
+    endTurn(siege);
+    poured += siege.turnEvents.filter((event) => event.kind === 'march').length;
+  }
+  assert(poured >= 2, 'The open Portal should keep pouring out dead until it is broken.');
+  assert(!getMarchWaves(siege).length, 'Nothing should gather once the Last March is under way.');
+  const legacy = JSON.parse(serializeState(siege));
+  const legacyState = legacy.state || legacy;
+  delete legacyState.deadwalker.lastMarch;
+  const older = deserializeState(JSON.stringify(legacy));
+  endTurn(older);
+  assert(getDeadwalkerCampaign(older).broken && !getDeadwalkerCampaign(older).lastMarch, 'An older save already past Vorgath should keep the ending it had.');
   assert(siege.buildings.filter((building) => building.faction === 'dead').length <= worksBefore, 'No new deadwork should rise after Vorgath falls.');
   assert(tileAt(siege, 12, 26).terrain !== 'blight' && !tileAt(siege, 12, 26).blight, 'Grave-blight should wither where no deadwork feeds it.');
   assert(getDeadwalkerCampaign(siege).broken, 'The war clock should know the Crown is broken.');
@@ -2109,6 +2128,90 @@ check('Vorgath falling to a counterblow still breaks the Crown, and stuck saves 
   const restored = deserializeState(serializeState(stuck));
   getObjectiveProgress(restored);
   assert(restored.flags.bossSlain, 'A save with no Hollow Crown left should unlock the portal.');
+});
+
+check('houses without a pact let marches pass, and sworn houses fight them', () => {
+  const duel = (pact, brawl = false) => {
+    const { state, place } = proving('quality-aside');
+    state.units = state.units.filter((unit) => unit.faction === 'olundar');
+    const guard = place('legionary', 'dawn', 6);
+    const marcher = place('boneThrall', 'dead', 7);
+    marcher.march = true;
+    marcher.hp = marcher.maxHp = 60;
+    if (brawl) marcher.brawlTurn = state.turn;
+    if (pact) state.factions.olundar.pacts.dawn = true;
+    endTurn(state);
+    return state.turnEvents.some((event) => event.kind === 'strike' && event.attackerId === guard.id && event.targetId === marcher.id);
+  };
+  assert(!duel(false), 'A house with no Survival Pact should let a march pass.');
+  assert(duel(true), 'A house sworn by Survival Pact should fight the march.');
+  assert(duel(false, true), 'A house should answer marchers that turned on it.');
+});
+
+check('the capital and watchtowers shoot the nearest dead each night', () => {
+  const { state, city, place } = proving('quality-watch');
+  state.units = state.units.filter((unit) => unit.faction === 'olundar');
+  const tower = { ...city, id: 'b-quality-tower', type: 'watchtower', name: 'Signal Watchtower', x: city.x + 8, y: city.y, hp: 24, maxHp: 24, upgraded: 0, turnsLeft: 0, queue: [] };
+  state.buildings = state.buildings.filter((b) => b.x !== tower.x || b.y !== tower.y);
+  state.buildings.push(tower);
+  const foe = place('boneThrall', 'dead', 2, 1);
+  foe.hp = foe.maxHp = 60;
+  endTurn(state);
+  const shots = state.turnEvents.filter((event) => event.watch && event.targetId === foe.id);
+  assert(shots.length === 1 && shots[0].damage === homeWatchFor(tower).damage, 'A finished watchtower should loose once a night for the damage its card names.');
+  assert(homeWatchFor({ ...tower, upgraded: 1 }).damage === homeWatchFor(tower).damage + 1, 'Raising a tower should sharpen its volley.');
+  assert(!homeWatchFor({ ...tower, turnsLeft: 1 }) && !homeWatchFor({ ...tower, faction: 'dawn' }), 'Unfinished and foreign towers should not shoot.');
+});
+
+check('the gates of Olundar Prime hold once, and the forecast says so', () => {
+  const { state, city, place } = proving('quality-gates');
+  state.units = [];
+  const brute = place('graveKnight', 'dead', -5);
+  const brother = place('graveKnight', 'dead', -6, 1);
+  city.hp = 2;
+  const forecast = forecastBuildingAttack(state, brute.id, city.id);
+  assert(forecast.gatesHold && !forecast.lethal, 'The forecast should know the gates will hold.');
+  attackBuilding(state, brute.id, city.id);
+  assert(state.status === 'playing' && city.hp === forecast.targetHpAfter, 'The gates should hold at the forecast strength.');
+  const levies = state.units.filter((unit) => unit.faction === 'olundar').length;
+  assert(levies === 2, 'Two levies should take up arms.');
+  attackBuilding(state, brother.id, city.id);
+  assert(state.status === 'playing' && city.hp === forecast.targetHpAfter && state.units.filter((unit) => unit.faction === 'olundar').length === levies, 'The gates should last out the same night without arming more levies.');
+  assert(/gates held/.test(getWarCouncil(state).priorities[0].text), 'The council should put the walls first after a last stand.');
+  state.turn += 1;
+  city.hp = 2;
+  brute.hasActed = false;
+  const again = forecastBuildingAttack(state, brute.id, city.id);
+  assert(again.lethal && !again.gatesHold, 'The gates should not hold a second time.');
+  attackBuilding(state, brute.id, city.id);
+  assert(state.status === 'lost', 'The next fall should end the war.');
+});
+
+check('the night Vorgath falls is foretold truly', () => {
+  // The danger zone must show the horde's marching reach before it turns.
+  const { state, city, place } = proving('quality-tonight');
+  const farm = { ...city, id: 'b-quality-farm', type: 'farm', name: 'River Farm', x: city.x + 5, y: city.y + 3, hp: 18, maxHp: 18, turnsLeft: 0, queue: [] };
+  state.buildings.push(farm, { ...city, id: 'b-quality-portal', type: 'portal', faction: 'dead', name: 'Bone Portal', x: city.x + 25, y: city.y, hp: 90, maxHp: 90, queue: [] });
+  const scout = place('scout', 'olundar', 8);
+  scout.hp = scout.maxHp = 60;
+  const thrall = place('boneThrall', 'dead', 11);
+  thrall.marchTargetId = farm.id;
+  state.turn = 30;
+  state.flags.bossSlain = true;
+  state.deadwalker.raid = { turn: 31, x: city.x, y: city.y + 7, size: 2 };
+  updateVisibility(state);
+  const zone = dangerZone(state);
+  assert(zone.has(`${scout.x},${scout.y}`), 'The danger zone should count the forced march of a horde about to turn.');
+  for (let i = 0; i < 6; i += 1) place('legionary', 'olundar', 14, i - 3);
+  state.flags.gatesHeld = state.turn;
+  const urgent = getWarCouncil(state).priorities.map((item) => item.text);
+  assert(/gates held/.test(urgent[0]) && /Vorgath has fallen/.test(urgent[1]) && /nearly unguarded/.test(urgent[2]), `The council should rank its alarms by urgency: ${urgent.join(' | ')}`);
+  endTurn(state);
+  assert(!state.units.some((unit) => unit.marchTargetId), 'The Last March should forget older quarries and make for the capital.');
+  assert(state.turnEvents.some((event) => event.kind === 'raid'), 'A barrow already announced should still open.');
+  const quiet = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-odd-save' });
+  quiet.deadwalker.lastMarch = { next: 5 };
+  assert(!getDeadwalkerCampaign(deserializeState(serializeState(quiet))).lastMarch, 'A save cannot hold a Last March while Vorgath lives.');
 });
 
 check('fast pathfinding matches the reference routes on generated boards', () => {
