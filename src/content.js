@@ -17,6 +17,7 @@ import mapLenses from '../data/map-lenses.json' with { type: 'json' };
 import objectives from '../data/objectives.json' with { type: 'json' };
 import cosmetics from '../data/cosmetics.json' with { type: 'json' };
 import edicts from '../data/edicts.json' with { type: 'json' };
+import warcraft from '../data/warcraft.json' with { type: 'json' };
 
 export const MAP_WIDTH = meta.MAP_WIDTH;
 export const MAP_HEIGHT = meta.MAP_HEIGHT;
@@ -39,6 +40,10 @@ export const MAP_LENSES = mapLenses;
 export const OBJECTIVES = objectives;
 export const COSMETICS = cosmetics;
 export const SUN_EDICTS = edicts.SUN_EDICTS;
+export const LAURELS = warcraft.LAURELS;
+export const CAPTAIN_TRAITS = warcraft.CAPTAIN_TRAITS;
+export const CAPTAIN_NAMES = warcraft.CAPTAIN_NAMES;
+export const WAR_ARTS = warcraft.WAR_ARTS;
 
 const bundle = {
   MAP_WIDTH,
@@ -61,7 +66,11 @@ const bundle = {
   MAP_LENSES,
   OBJECTIVES,
   COSMETICS,
-  SUN_EDICTS
+  SUN_EDICTS,
+  LAURELS,
+  CAPTAIN_TRAITS,
+  CAPTAIN_NAMES,
+  WAR_ARTS
 };
 
 export function getContentBundle() {

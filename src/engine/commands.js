@@ -16,8 +16,11 @@ import {
   startTraining,
   upgradeBuilding,
   makeDiplomaticPromise,
-  issueSunEdict
+  issueSunEdict,
+  useWarArt
 } from '../rules.js';
+import { chooseLaurel } from '../laurels.js';
+import { armyMarch, setStandingOrder } from '../orders.js';
 import { serializeState, deserializeState } from '../rules.js';
 
 const MAX_HISTORY = 64;
@@ -159,6 +162,14 @@ export class Command {
         return resolveCrisis(state, payload.eventId, payload.choiceId);
       case 'edict':
         return issueSunEdict(state, payload.edictId);
+      case 'warArt':
+        return useWarArt(state, payload.unitId, payload.targetId);
+      case 'laurel':
+        return chooseLaurel(state, payload.laurelId);
+      case 'standingOrder':
+        return setStandingOrder(state, payload.unitId, payload.order);
+      case 'armyMarch':
+        return armyMarch(state, payload.unitId, payload.x, payload.y);
       default:
         return { ok: false, reason: `Unknown command type: ${type}` };
     }
@@ -212,6 +223,22 @@ export function crisisCommand(eventId, choiceId) {
 export function edictCommand(edictId) {
   const label = edictId === 'sunSteel' || edictId === 'warLevy' ? 'War Order' : 'Sun Decree';
   return new Command('edict', { edictId }, label);
+}
+
+export function warArtCommand(unitId, targetId = null) {
+  return new Command('warArt', { unitId, targetId }, 'War art');
+}
+
+export function laurelCommand(laurelId) {
+  return new Command('laurel', { laurelId }, 'Laurel');
+}
+
+export function standingOrderCommand(unitId, order) {
+  return new Command('standingOrder', { unitId, order }, 'Standing order');
+}
+
+export function armyMarchCommand(unitId, x, y) {
+  return new Command('armyMarch', { unitId, x, y }, 'Army march');
 }
 
 let sharedHistory = null;

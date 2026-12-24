@@ -15,6 +15,11 @@ The deployment workflow runs `npm run quality:check` before publishing, then upl
 ## What is playable now
 
 - Turn-based movement, attacking, training, construction, economy, diplomacy, and enemy AI.
+- **Laurels:** first blood, the first razed deadwork, and every march captain you fell let you choose one of three lasting strengths. Fifteen laurels across three schools make each campaign grow differently.
+- **March captains:** each march follows a named captain with a trait that strengthens the dead around it. Break the captain and the wave weakens.
+- **Pincers and war arts:** a melee blow lands for +2 when a friend stands on the foe's far side, and every company knows one war art (Shield Bash, Set Spears, Pinning Volley, Strike and Wheel, Firepot, Mend Works, Mark Quarry). Previews show exactly what will happen.
+- **Standing orders:** send a company, or the whole army, across several turns; let scouts explore; post sentries. They stop and ask for you when a foe draws near.
+- **Opening coach:** short tips in the dock lead a first campaign through its opening turns, and can be hidden.
 - **The March of the Hollow Crown:** the Deadwalkers gather menace and periodically dispatch escalating, telegraphed marches directed at Olundar Prime, conscripting their eastern horde and reinforcing from the nearest deadwork so ignoring the war is fatal and harder difficulties bite sooner.
 - **Barrow raids:** small bands of grave-dead claw out of old barrows a few tiles from Olundar Prime in the opening turns (turn 6 on Standard). Each raid is announced a turn ahead, and its barrow is marked on the map, so the first fights come long before the main march.
 - **Every company can take one step:** a unit can always move one tile onto passable ground by spending its whole move. Before, blight (3 movement for the living) and marsh (3) were closed to every 2-move unit, so infantry, archers, and onagers could never reach the portal.
@@ -83,7 +88,11 @@ The campaign opens on a square tactical board. Terrain is drawn once and reused,
 - Click an enemy outlined in red to attack. The preview shows the damage you deal and any counterblow you will take back. Soften the line with archers, then finish with infantry.
 - Watch for a green barrow marked "rises next turn". Grave-dead come out of it and march on the capital. Kill them for spoils and experience.
 - Click a city or camp to train. An engineer can place a building, then click a green outline.
-- Press `N` for the next ready unit. Press `E` to end the turn. If anyone is still ready, press `E` again to confirm.
+- Click known ground beyond the gold tiles to march there over several turns. Hold `Shift` to send the whole army. On touch, the first tap shows the route and the second sets out.
+- Press `G` to stand sentry and `X` to explore. The unit card has the same buttons, and **Cancel standing order**.
+- Use a war art from its strip on the unit card, or press **Aim on the map** and pick a foe.
+- When a laurel waits, choose it from the draft, or decide later from the dock or the Council.
+- Press `N` for the next ready unit. Press `E` to end the turn. If anyone is still ready, press `E` again to confirm, or press `Shift + E` to end it at once.
 - Drag the map to look around. Arrow keys pan. `Ctrl/Cmd+Z` undoes the last order.
 - Use the dock tabs for the war council, diplomacy, and the message log.
 
@@ -99,7 +108,7 @@ The campaign opens on a square tactical board. Terrain is drawn once and reused,
 - Press `N` or click **Next Unit** to cycle to the next ready unit.
 - Press `E` to end the turn; if units are idle, press `E` again or use `Shift + E` to confirm.
 - Click **New** to choose a scenario, difficulty, and seed.
-- Press `Esc` to cancel build mode.
+- Press `Esc` to cancel building or aiming, then to deselect.
 - Click **Save** or **Load** to manage named campaign slots.
 - Click **Import save file** or **Import JSON** in the save manager to load an exported campaign on the current device.
 - Imported campaigns open a recap with the current status, milestones, and best next moves.
@@ -142,6 +151,8 @@ olundar_game/
     content.js       # units, buildings, terrain, factions, costs, objectives
     audio.js         # opt-in procedural cues and ambient audio
     map.js           # deterministic world generation and topology helpers
+    laurels.js       # campaign boons: offers, drafts, and ownership
+    orders.js        # standing orders: marches, army marches, exploring, sentries
     rules.js         # game state, fog, movement, combat, economy, AI, diplomacy
     render.js        # canvas terrain, sprites, fog, minimap, UI descriptions
     main.js          # browser UI/event loop
@@ -149,6 +160,9 @@ olundar_game/
     saveTransfer.js  # exported JSON save import helpers
     settings.js      # player comfort settings and map-scale presets
     style.css
+    play/            # the shipped page: board.js, main.js, panels.js, play.css
+  data/              # units, buildings, difficulty, warcraft (laurels, arts, captains)
+  eval/              # bot evaluator and real-browser playthrough
   tools/
     serve.mjs
     quality-check.mjs

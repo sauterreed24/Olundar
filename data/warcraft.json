@@ -1,0 +1,38 @@
+{
+  "LAURELS": {
+    "volleyDrill": { "id": "volleyDrill", "school": "legion", "name": "Volley Drill", "icon": "➹", "text": "Archers who have not marched this turn strike for +2.", "tip": "Post archers behind the line and let the dead come." },
+    "shieldWall": { "id": "shieldWall", "school": "legion", "name": "Shield Wall", "icon": "⛨", "text": "Legionaries and Spear Guards beside another of the line take 1 less damage.", "tip": "Keep infantry shoulder to shoulder." },
+    "thunderingHooves": { "id": "thunderingHooves", "school": "legion", "name": "Thundering Hooves", "icon": "♞", "text": "Equite Cavalry move 1 farther and charge for +2 more.", "tip": "Turns cavalry into captain hunters." },
+    "veteranCadre": { "id": "veteranCadre", "school": "legion", "name": "Veteran Cadre", "icon": "✪", "text": "Every new company musters as a Veteran: +1 attack, +2 max HP.", "tip": "Best taken early, before the army is raised." },
+    "answeringSteel": { "id": "answeringSteel", "school": "legion", "name": "Answering Steel", "icon": "⚔", "text": "Your counterblows land at full strength instead of half.", "tip": "A fortified line kills on the enemy's turn." },
+    "siegeTrain": { "id": "siegeTrain", "school": "legion", "name": "Siege Train", "icon": "⚙", "text": "Onagers move 1 farther and hit structures for +4.", "tip": "The road to the Bone Portal gets shorter." },
+    "crownbreakers": { "id": "crownbreakers", "school": "legion", "name": "Crownbreakers", "icon": "♛", "text": "All companies strike captains and Vorgath for +2.", "tip": "Every captain felled pays another laurel." },
+    "granaryLaw": { "id": "granaryLaw", "school": "valley", "name": "Granary Law", "icon": "❦", "text": "Each Terraced Farm yields +3 food.", "tip": "Feeds a much larger army." },
+    "deepVeins": { "id": "deepVeins", "school": "valley", "name": "Deep Veins", "icon": "◆", "text": "Each Hill Mine yields +3 iron and +1 gold.", "tip": "Iron is what legions and onagers wait on." },
+    "masterMasons": { "id": "masterMasons", "school": "valley", "name": "Master Masons", "icon": "▣", "text": "New works rise 1 turn sooner, and walls and towers stand with +12 HP.", "tip": "Tempo now, a hard shell later." },
+    "roadWardens": { "id": "roadWardens", "school": "valley", "name": "Road Wardens", "icon": "═", "text": "Companies that start their march on a road move 1 farther.", "tip": "Pave the way east and the whole army speeds up." },
+    "spoilsOfWar": { "id": "spoilsOfWar", "school": "valley", "name": "Spoils of War", "icon": "❂", "text": "Grave-goods from the fallen dead and their works are doubled.", "tip": "The war pays for itself." },
+    "fieldSurgeons": { "id": "fieldSurgeons", "school": "sun", "name": "Field Surgeons", "icon": "✚", "text": "Companies clear of the enemy and the blight mend 1 HP a night anywhere, and 1 more when they rally.", "tip": "Lets an army campaign far from home." },
+    "sunOiledBlades": { "id": "sunOiledBlades", "school": "sun", "name": "Sun-Oiled Blades", "icon": "☀", "text": "+2 damage against the dead while they stand on grave-blight.", "tip": "Takes the fight into their own ground." },
+    "ashWalkers": { "id": "ashWalkers", "school": "sun", "name": "Ash Walkers", "icon": "✦", "text": "Your companies no longer suffer grave-blight attrition.", "tip": "The last march to the portal stops bleeding you." }
+  },
+  "CAPTAIN_TRAITS": {
+    "bulwark": { "id": "bulwark", "name": "Bulwark", "text": "The dead within 2 tiles take 1 less damage." },
+    "frenzy": { "id": "frenzy", "name": "Frenzy", "text": "The dead within 2 tiles strike for +1." },
+    "mender": { "id": "mender", "name": "Bone-mender", "text": "The dead within 2 tiles knit 2 HP each night." },
+    "caller": { "id": "caller", "name": "Grave-caller", "text": "Raises a Bone Thrall beside it every third night." }
+  },
+  "CAPTAIN_NAMES": [
+    "Morvane the Tolling", "Hesk Ironjaw", "Ysra Pale-Banner", "Old Tarrow", "Corvath the Unburied", "The Widow Senn",
+    "Drustan Nine-Graves", "Ilke of the Low Bell", "Brann Hollowheart", "Sister Vael", "Oskar the Late", "The Drowned Prefect"
+  ],
+  "WAR_ARTS": {
+    "legionary": { "id": "shieldBash", "name": "Shield Bash", "target": "unit", "range": 1, "cooldown": 3, "text": "Hit for 2 less, shove the foe back a tile, and take no counterblow. A foe with no room to fall back is crushed for +3 instead." },
+    "spearGuard": { "id": "setSpears", "name": "Set Spears", "target": "self", "range": 0, "cooldown": 3, "text": "Take full guard at once. Until your next turn, counterblows land at full strength." },
+    "archer": { "id": "pinningVolley", "name": "Pinning Volley", "target": "unit", "range": 3, "cooldown": 3, "text": "Hit at half strength and pin the foe: it cannot move on its next turn. Vorgath cannot be pinned." },
+    "cavalry": { "id": "wheelAway", "name": "Strike and Wheel", "target": "unit", "range": 1, "cooldown": 3, "text": "Strike, take no counterblow, and ride back to the tile this company began the turn on." },
+    "onager": { "id": "firepot", "name": "Firepot", "target": "unit", "range": 2, "cooldown": 4, "text": "Strike a company, and scorch every foe beside it for 3." },
+    "engineer": { "id": "mend", "name": "Mend Works", "target": "self", "range": 1, "cooldown": 2, "text": "Restore 14 HP to the most damaged Olundaran building beside this engineer." },
+    "scout": { "id": "markQuarry", "name": "Mark Quarry", "target": "unit", "range": 4, "cooldown": 2, "text": "Mark a visible foe: every Olundaran strike on it this turn lands for +2." }
+  }
+}

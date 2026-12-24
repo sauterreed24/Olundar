@@ -25,7 +25,9 @@
       "size": 2,
       "growth": 1,
       "cap": 6,
-      "menacePerTurn": 1
+      "menacePerTurn": 1,
+      "captainHp": 2,
+      "captainAttack": 0
     },
     "raids": {
       "turns": [
@@ -53,7 +55,9 @@
       "size": 3,
       "growth": 1,
       "cap": 8,
-      "menacePerTurn": 1
+      "menacePerTurn": 1,
+      "captainHp": 4,
+      "captainAttack": 1
     },
     "raids": {
       "turns": [
@@ -87,7 +91,9 @@
       "size": 3,
       "growth": 1,
       "cap": 10,
-      "menacePerTurn": 2
+      "menacePerTurn": 2,
+      "captainHp": 6,
+      "captainAttack": 1
     },
     "raids": {
       "turns": [
@@ -101,7 +107,7 @@
   "hollowCrown": {
     "id": "hollowCrown",
     "name": "Hollow Crown",
-    "text": "The Deadwalkers surge early. Every road, tower, and pact must matter.",
+    "text": "The Deadwalkers surge early. Marchers are bound to the Crown: +4 HP and +2 attack.",
     "resourceDelta": {
       "food": -16,
       "wood": -12,
@@ -120,10 +126,14 @@
     "march": {
       "firstTurn": 6,
       "interval": 6,
-      "size": 4,
-      "growth": 1,
-      "cap": 12,
-      "menacePerTurn": 2
+      "size": 5,
+      "growth": 2,
+      "cap": 16,
+      "menacePerTurn": 2,
+      "captainHp": 10,
+      "captainAttack": 2,
+      "boundHp": 4,
+      "boundAttack": 2
     },
     "raids": {
       "turns": [

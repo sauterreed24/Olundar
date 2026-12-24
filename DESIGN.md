@@ -101,6 +101,9 @@ The prototype uses a simple readable model:
 - The portal cannot be permanently destroyed until Vorgath is dead.
 - **Counterblows.** A unit that survives a melee blow strikes back at half its normal damage (at least 1). Ranged attacks from beyond arm's reach are never answered. This makes the order of attacks a decision. Archers soften the line, and infantry finish it, so a wounded scout should not poke a grave knight. The same rule protects a braced Olundaran line when the dead attack it.
 - **Field ranks.** A blow earns 1 experience and a kill earns 2. At 3, 8, and 15 experience a living unit becomes a Veteran, an Elite, and a Legend. Each rank gives +1 attack and +2 max HP and heals the unit a little. Promotions show on the board as a burst and a rank badge, so the player gets attached to the companies that carried the war.
+- **Pincer.** A melee blow lands for +2 when a friend of the attacker stands on the target's exact far side. The dead can do it too, so the shape of the line matters.
+- **War arts.** Each Olundaran company has one art that replaces its strike and then rests for a few turns. Arts trade raw damage for position, safety, or tempo. The preview and the result come from the same calculation.
+- **Laurels.** Lasting campaign strengths, chosen one of three. The hand is seeded, so the same campaign deals the same choices, and a declined draft waits instead of vanishing. They reward aggression: first blood, the first razed deadwork, and each fallen captain.
 - **Spoils.** Each dead unit killed by Olundar pays a few grave-goods. Destroying deadwork pays a larger cache. This makes aggression pay for itself instead of being a pure cost.
 - **The enemy turn is shown, not summarized.** Every enemy strike is recorded and replayed in sequence after End Turn, so each wound on the line has a visible cause.
 
@@ -204,6 +207,8 @@ Marches are designed to be felt, fair, and legible:
 
 - **Telegraphed.** The Deadwalker Intent panel shows the next march's countdown, projected size, and how many dead are already marching, so pressure is never an un-signposted ambush.
 - **Escalating but bounded.** Each march grows and its composition hardens with menace (thralls, then corpse archers, then grave knights), but a per-difficulty size cap keeps waves counterable instead of becoming an unwinnable tide.
+- **Led.** Every march follows a named captain, drawn from its strongest company, with a trait that helps the dead within two tiles or raises more of them. Felling it is worth a laurel, so a march is an opportunity as well as a threat.
+- **Crown-bound.** On Hollow Crown only, marchers gain +4 HP and +2 attack. Bigger waves alone never made that difficulty hard for a skilled player; sturdier ones do.
 - **Difficulty-coherent.** Harder presets start marches earlier, send them more often, and gather menace faster, so Hollow Crown is genuinely more relentless than Chronicle rather than accidentally gentler.
 
 ### Recovery and attrition
