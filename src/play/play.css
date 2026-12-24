@@ -1351,3 +1351,6 @@ button.primary, button.armed {
   .bar-actions { gap: 0.2rem; }
   .bar-actions button { padding-inline: 0.34rem; }
 }
+
+/* A dialog that takes focus itself is already the only thing on the page. */
+.dialog:focus { outline: none; }

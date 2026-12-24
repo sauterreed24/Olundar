@@ -84,7 +84,7 @@ import {
   warArtStatus,
   strikeModifiers
 } from '../src/rules.js';
-import { dangerZone, movementField } from '../src/play/board.js';
+import { dangerZone, movementField, plannedYieldLabel } from '../src/play/board.js';
 import { chooseLaurel, offerLaurel, pendingLaurel } from '../src/laurels.js';
 import { armyMarch, endTurnWithOrders, planMarch, setStandingOrder } from '../src/orders.js';
 import { createSaveSlot, defaultSaveSlotName, parseSaveSlots, removeSaveSlot, serializeSaveSlots, upsertSaveSlot } from '../src/saveSlots.js';
@@ -2661,6 +2661,83 @@ check('Saves from before laurels load cleanly, and damaged marks are dropped', (
   const unit = mended.units.find((item) => item.id === legion.id);
   assert(mended.laurels.owned.join() === 'shieldWall' && !mended.laurels.pending.length && mended.laurels.captainsSlain === 0, 'Unknown laurels must be dropped.');
   assert(!unit.order && !unit.captain && unit.artReady === 0, 'Broken orders, captains, and cooldowns must be dropped.');
+});
+
+check('Independent-review fixes for laurels and standing orders hold', () => {
+  // A refused exploration must not cost a company the order it already had.
+  const lone = proving();
+  const walker = lone.place('legionary', 'olundar', 0);
+  setStandingOrder(lone.state, walker.id, { type: 'march', x: walker.x + 9, y: walker.y });
+  walker.moved = false;
+  walker.hasActed = false;
+  assert(!setStandingOrder(lone.state, walker.id, { type: 'explore' }).ok && walker.order?.type === 'march', 'A refused explore must keep the march.');
+
+  // The leader keeps its goal, slows to the foot, and nobody else is sent to its tile.
+  const host = proving();
+  const horse = host.place('cavalry', 'olundar', 0);
+  const foot = [host.place('legionary', 'olundar', 0, 1), host.place('spearGuard', 'olundar', 0, -1)];
+  const goal = { x: horse.x + 14, y: horse.y };
+  setStandingOrder(host.state, horse.id, { type: 'march', ...goal });
+  assert(armyMarch(host.state, horse.id, goal.x, goal.y).sent === 2, 'The foot must join the leader.');
+  assert(horse.order.pace === 2 && horse.order.x === goal.x, 'The leader must slow to the foot and keep its goal.');
+  assert(foot.every((unit) => unit.order && !(unit.order.x === goal.x && unit.order.y === goal.y)), "Nobody else may be sent to the leader's tile.");
+
+  // Forced March and Road Wardens help only the legs they really cover.
+  for (const bonus of ['none', 'edict', 'road']) {
+    const { state, place } = proving();
+    const unit = place('legionary', 'olundar', 0);
+    if (bonus === 'edict') state.edicts = { lastIssuedTurn: state.turn, active: { id: 'forcedMarch', turn: state.turn } };
+    if (bonus === 'road') {
+      state.laurels.owned = ['roadWardens'];
+      tileAt(state, unit.x, unit.y).road = true;
+    }
+    const target = { x: unit.x + 12, y: unit.y };
+    const plan = planMarch(state, unit, target.x, target.y);
+    setStandingOrder(state, unit.id, { type: 'march', ...target });
+    let turns = 1;
+    while (unit.x !== target.x && turns < 30) {
+      endTurnWithOrders(state);
+      turns += 1;
+    }
+    // The last leg is walked as a turn ends, so arrival shows one dawn after it.
+    assert(plan.turns === turns || plan.turns === turns - 1, `${bonus}: planned ${plan.turns} turns, took ${turns}.`);
+  }
+
+  const watch = proving();
+  const guard = watch.place('spearGuard', 'olundar', 0);
+  setStandingOrder(watch.state, guard.id, { type: 'sentry' });
+  const said = () => watch.state.messages.filter((message) => /fortifies/.test(message.text)).length;
+  endTurnWithOrders(watch.state);
+  endTurnWithOrders(watch.state);
+  assert(said() === 0, 'Sentries must not fill the chronicle.');
+
+  // A captain in the fog must not show in a forecast; one in sight must.
+  const fog = proving();
+  const archer = fog.place('archer', 'olundar', 0);
+  const thrall = fog.place('boneThrall', 'dead', 3);
+  const knight = fog.place('graveKnight', 'dead', 5);
+  const open = forecastUnitAttack(fog.state, archer.id, thrall.id).damage;
+  knight.captain = { trait: 'bulwark', attack: 1, since: 1 };
+  assert(forecastUnitAttack(fog.state, archer.id, thrall.id).damage === open - 1, 'A Bulwark in sight must count.');
+  fog.state.visible[knight.y * MAP_WIDTH + knight.x] = false;
+  assert(forecastUnitAttack(fog.state, archer.id, thrall.id).damage === open, 'A Bulwark in the fog must not show.');
+
+  // Build previews and progress follow the laurels.
+  const works = proving();
+  const plain = plannedYieldLabel(works.state, 'farm', works.at.x, works.at.y);
+  works.state.laurels.owned = ['granaryLaw'];
+  assert(plannedYieldLabel(works.state, 'farm', works.at.x, works.at.y) !== plain, 'Granary Law must show before the farm is placed.');
+
+  // A save from someone else cannot put markup in the page.
+  const engineer = addUnit(works.state, 'engineer', 'olundar', works.at.x, works.at.y);
+  const poisoned = JSON.parse(serializeState(works.state));
+  Object.assign(poisoned.units.find((unit) => unit.id === engineer.id), { id: 'q"><img src=x onerror=alert(1)>', hp: '<b>9</b>' });
+  poisoned.turn = '<i>3</i>';
+  const clean = deserializeState(JSON.stringify(poisoned));
+  assert(clean.units.every((unit) => /^[\w:-]+$/.test(unit.id) && Number.isFinite(unit.hp)) && Number.isFinite(clean.turn), 'Ids and numbers from a save must be plain.');
+
+  const playJs = readProjectFile('src/play/main.js');
+  assert(/function requestEndTurn\(\) \{\s*if \(state\.status !== 'playing' \|\| !modal\.hidden\) return;/.test(playJs) && playJs.includes('part.inert = !modal.hidden'), 'A dialog must block End Turn and the page behind it.');
 });
 
 for (const { name, fn } of checks) {

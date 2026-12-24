@@ -69,7 +69,8 @@ import {
   effectiveMoveRange,
   getIronRoute,
   warArtStatus,
-  warArtTargets
+  warArtTargets,
+  buildTurnsFor
 } from '../rules.js';
 import { ownedLaurels, pendingLaurel } from '../laurels.js';
 import { describeOrder, endTurnWithOrders, movementField, planMarch } from '../orders.js';
@@ -230,6 +231,7 @@ function boot() {
   board.watch(() => paint());
   renderChrome();
   paint();
+  watchModal();
   if (!initialTrials.length) openTitle();
 }
 
@@ -395,7 +397,7 @@ function companyRoster() {
     const dawn = dawnStepFor(state, unit);
     const dawnMark = dawn ? `<span class="seat-dawn">${dawn.tiles.length}</span>` : '';
     const dawnTitle = unit.order ? ` · ${describeOrder(state, unit)}` : dawn ? ` · could reveal ${countTiles(dawn.tiles.length)}` : '';
-    return `<button type="button" class="${classes}" data-cmd="seat" data-unit="${unit.id}" title="${escapeHtml(unit.name)}${unit.fortified ? ` · guard ${unit.fortified}` : ''}${dawnTitle}">${key}${guard}${fresh}${unit.order ? `<span class="seat-order">${ORDER_MARKS[unit.order.type] || ''}</span>` : dawnMark}<span class="seat-face">${unitPortrait(unit)}</span><em>${escapeHtml(name)}</em></button>`;
+    return `<button type="button" class="${classes}" data-cmd="seat" data-unit="${escapeHtml(unit.id)}" title="${escapeHtml(unit.name)}${unit.fortified ? ` · guard ${unit.fortified}` : ''}${dawnTitle}">${key}${guard}${fresh}${unit.order ? `<span class="seat-order">${ORDER_MARKS[unit.order.type] || ''}</span>` : dawnMark}<span class="seat-face">${unitPortrait(unit)}</span><em>${escapeHtml(name)}</em></button>`;
   }).join('');
   return `<div class="company">${living}${coming.map(comingSeat).join('')}</div>`;
 }
@@ -670,7 +672,7 @@ function orderGlance() {
   if (due) parts.push(`${due.name} steps here in ${due.turnsLeft}`);
   if (buildType) {
     const name = BUILDING_TYPES[buildType].name;
-    const turns = BUILDING_TYPES[buildType].buildTurns;
+    const turns = buildTurnsFor(state, buildType);
     if (board.buildSites().has(`${hover.x},${hover.y}`)) {
       const yieldText = plannedYieldLabel(state, buildType, hover.x, hover.y);
       parts.push(yieldText ? `place ${name} · ${yieldText}` : `place ${name}`);
@@ -1018,14 +1020,14 @@ function warArtBlock(unit) {
     <button type="button" class="art-btn" data-cmd="art-aim" aria-pressed="${aiming}">${aiming ? 'Cancel' : 'Aim on the map'}</button>
     <div class="choice-list">${rows.slice(0, 4).map(({ foe, forecast }) => `
       <div class="choice-row">
-        <button type="button" class="art-btn" data-cmd="art-use" data-target-id="${escapeHtml(foe.id)}">${escapeHtml(art.name)} · ${escapeHtml(foe.name)}</button>
+        <button type="button" class="art-btn" data-cmd="art-use" data-target-id="${escapeHtml(foe.id)}"${fatal(forecast) ? ' data-danger="1"' : ''}>${fatal(forecast) && armedArt?.targetId === foe.id ? 'Confirm ' : ''}${escapeHtml(art.name)} · ${escapeHtml(foe.name)}</button>
         <small class="choice-hint${fatal(forecast) ? ' bad' : ''}">${escapeHtml(artSummary(forecast, unit))}</small>
       </div>`).join('')}</div></div>`;
 }
 
 function orderButtons(unit) {
   if (unit.order) {
-    return `${unit.order.type === 'march' ? `<button type="button" data-cmd="army-march" title="Every free fighting company marches there at the pace of the slowest">Send the army too</button>` : ''}
+    return `${unit.order.type === 'march' ? `<button type="button" data-cmd="army-march" title="Every free fighting company marches there at the pace of the slowest foot. Siege crews follow.">Send the army too</button>` : ''}
       <button type="button" data-cmd="stand-down">Cancel standing order</button>`;
   }
   if (unit.hasActed) return '';
@@ -1200,8 +1202,9 @@ function buildingCard(building) {
 }
 
 function workMeter(building, def) {
-  if (!building.turnsLeft || !def.buildTurns) return '';
-  const done = Math.round(100 * (1 - building.turnsLeft / def.buildTurns));
+  const total = building.workTurns || def.buildTurns;
+  if (!building.turnsLeft || !total) return '';
+  const done = Math.max(0, Math.round(100 * (1 - building.turnsLeft / total)));
   return `<div class="bar work" aria-label="Work done"><span style="width:${done}%"></span></div>`;
 }
 
@@ -1649,6 +1652,19 @@ function onDockClick(event) {
     playAudioCue('select');
     renderDock();
     paint();
+    return;
+  }
+  if (cmd === 'art-use' && button.dataset.danger === '1' && armedArt?.targetId !== button.dataset.targetId) {
+    const target = state.units.find((item) => item.id === button.dataset.targetId);
+    if (target) {
+      armedArt = { unitId: state.selectedUnitId, targetId: target.id };
+      hover = { x: target.x, y: target.y };
+      board.ensureVisible(target.x, target.y);
+      playAudioCue('warning');
+      notice('The counterblow would fell this company. Press again to go ahead.', 'bad');
+      renderDock();
+      paint();
+    }
     return;
   }
   if (cmd === 'art-use' || cmd === 'art-self') {
@@ -2444,7 +2460,7 @@ function arrivalLine(units) {
 }
 
 function requestEndTurn() {
-  if (state.status !== 'playing') return;
+  if (state.status !== 'playing' || !modal.hidden) return;
   clearArmedStrike();
   const warnings = getEndTurnWarnings(state);
   if (warnings.length && !endArmed) {
@@ -2769,6 +2785,21 @@ function saveAudioMixer() {
   writeStorage(AUDIO_MIXER_KEY, JSON.stringify(getBusVolumes()));
 }
 
+// While a dialog is open the page behind it can neither take focus nor be pressed.
+function watchModal() {
+  const behind = [...document.querySelectorAll('header.bar, main.stage')];
+  const settle = () => {
+    for (const part of behind) part.inert = !modal.hidden;
+    if (modal.hidden || modal.contains(document.activeElement)) return;
+    const dialog = modal.querySelector('.dialog') || modal.firstElementChild;
+    if (!dialog) return;
+    dialog.tabIndex = -1;
+    dialog.focus({ preventScroll: true });
+  };
+  new MutationObserver(settle).observe(modal, { attributes: true, attributeFilter: ['hidden'] });
+  settle();
+}
+
 function openTitle() {
   modal.innerHTML = titleHtml(resumePrompt);
   modal.hidden = false;
@@ -2799,6 +2830,7 @@ function onTitleChoice(choice) {
 }
 
 let laurelTimer = 0;
+let laurelShownAt = 0;
 // Let the killing blow land on screen before the draft covers the map.
 function offerLaurelSoon(delay = 1300) {
   window.clearTimeout(laurelTimer);
@@ -2822,6 +2854,7 @@ function openLaurelDraft() {
   pointer = null;
   modal.innerHTML = laurelDraftHtml(state);
   modal.hidden = false;
+  laurelShownAt = performance.now();
   playAudioCue('glory');
 }
 
@@ -3323,6 +3356,8 @@ function onModalClick(event) {
     return;
   }
   if (button.dataset.laurel) {
+    // The draft opens by itself, so a tap already on its way to the map must not choose.
+    if (performance.now() - laurelShownAt < 400) return;
     closeModal();
     run(laurelCommand(button.dataset.laurel), { stay: true, quietStay: true });
     if (pendingLaurel(state)) offerLaurelSoon(700);

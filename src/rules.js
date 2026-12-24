@@ -2621,12 +2621,18 @@ function reinforceFactionHoldings(state, factionId, hpGain, maxHpGain) {
   return count;
 }
 
+// Veteran Cadre drills every new Olundaran company, however it comes to the banner.
+function welcomeCompany(state, unit) {
+  if (unit && hasLaurel(state, 'veteranCadre') && unitFights(unit)) grantXp(state, unit, UNIT_RANKS[1].minXp);
+  return unit;
+}
+
 function spawnOlundarUnitAtCapital(state, unitType, name) {
   const capital = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city')
     || state.buildings.find((building) => building.faction === 'olundar');
   const origin = capital || { x: 7, y: 16 };
   const spawn = findSpawnNear(state, origin.x, origin.y, 'olundar');
-  return spawn ? addUnit(state, unitType, 'olundar', spawn.x, spawn.y, { name }) : null;
+  return spawn ? welcomeCompany(state, addUnit(state, unitType, 'olundar', spawn.x, spawn.y, { name })) : null;
 }
 
 function councilHeadline(state, knownDead) {
@@ -3248,9 +3254,10 @@ export function pincerBonus(state, attacker, defender) {
 
 // March captains. Each lends its trait to the dead within two tiles while it stands.
 export const CAPTAIN_REACH = 2;
-function captainNear(state, unit, trait) {
+function captainNear(state, unit, trait, seenOnly = false) {
   return unit.faction === 'dead' && state.units.some((other) => (
     other.captain?.trait === trait && manhattan(other.x, other.y, unit.x, unit.y) <= CAPTAIN_REACH
+    && (!seenOnly || isVisible(state, other.x, other.y))
   ));
 }
 
@@ -3278,7 +3285,9 @@ export function strikeModifiers(state, attacker, defender) {
   add('captain', attacker.captain?.attack || 0);
   add('crown-bound', attacker.bound || 0);
   if (captainNear(state, attacker, 'frenzy')) add('frenzy', 1);
-  if (captainNear(state, defender, 'bulwark')) add('bulwark', -1);
+  // Only a Bulwark Olundar can see counts against its blows. Otherwise the preview would
+  // give away a captain standing in the fog.
+  if (captainNear(state, defender, 'bulwark', attacker.faction === 'olundar')) add('bulwark', -1);
   if (shieldWallHolds(state, defender)) add('shield wall', -1);
   return out;
 }
@@ -3375,16 +3384,19 @@ function honorScarredVeterans(state) {
   }
 }
 
-export function effectiveMoveRange(state, unit) {
+// `later` asks how far the unit will go from another tile on a coming turn, when this
+// turn's edict has lapsed and only the road it then stands on can help.
+export function effectiveMoveRange(state, unit, later = null) {
   const def = getUnitDef(unit);
+  const from = later || unit;
   let move = def.move;
-  if (unit.faction === 'olundar' && state.edicts?.active?.id === 'forcedMarch' && state.edicts.active.turn === state.turn) {
+  if (!later && unit.faction === 'olundar' && state.edicts?.active?.id === 'forcedMarch' && state.edicts.active.turn === state.turn) {
     move += 1;
   }
   if (unit.faction === 'olundar') {
     if (hasLaurel(state, 'thunderingHooves') && def.tags.includes('mounted')) move += 1;
     if (hasLaurel(state, 'siegeTrain') && def.tags.includes('siege')) move += 1;
-    if (hasLaurel(state, 'roadWardens') && tileAt(state, unit.x, unit.y)?.road) move += 1;
+    if (hasLaurel(state, 'roadWardens') && tileAt(state, from.x, from.y)?.road) move += 1;
   }
   return move;
 }
@@ -3496,7 +3508,7 @@ export function issueSunEdict(state, edictId) {
       const capital = olundarCapital(state);
       const spawn = capital ? findSpawnNear(state, capital.x, capital.y, 'olundar') : null;
       if (spawn) {
-        const levy = addUnit(state, 'spearGuard', 'olundar', spawn.x, spawn.y, { name: 'Levy Spear Guard' });
+        const levy = welcomeCompany(state, addUnit(state, 'spearGuard', 'olundar', spawn.x, spawn.y, { name: 'Levy Spear Guard' }));
         state.factions.olundar.population = (state.factions.olundar.population || 0) + 1;
         state.selectedUnitId = levy.id;
         state.selectedBuildingId = null;
@@ -3560,14 +3572,14 @@ export function issueSunEdict(state, edictId) {
   };
 }
 
-export function fortifyUnit(state, unitId) {
+export function fortifyUnit(state, unitId, { quiet = false } = {}) {
   const unit = state.units.find((u) => u.id === unitId);
   if (!unit || unit.faction !== 'olundar') return { ok: false, reason: 'No controllable unit selected.' };
   if (unit.hasActed) return { ok: false, reason: 'This unit has already acted.' };
   delete unit.order;
   unit.fortified = Math.min(2, unit.fortified + 1);
   unit.hasActed = true;
-  addMessage(state, `${unit.name} fortifies and gains defensive armor until it moves.`, 'info');
+  if (!quiet) addMessage(state, `${unit.name} fortifies and gains defensive armor until it moves.`, 'info');
   return { ok: true, reason: `${unit.name} holds. Guard ${unit.fortified}.` };
 }
 
@@ -3641,7 +3653,7 @@ function resolveUnitStrike(state, forecast, attackerId, defenderId) {
   let promotion = null;
   let counter = null;
   if (lethal) {
-    removeUnit(state, defender.id);
+    removeUnit(state, defender.id, attacker.faction);
     promotion = grantXp(state, attacker, 2);
     if (attacker.faction === 'olundar') spoils = claimSpoils(state, defender.type);
     // removeUnit breaks the Crown and announces it when Vorgath falls.
@@ -3699,7 +3711,7 @@ function resolveCounterblow(state, defender, attacker, damage) {
   attacker.hp -= damage;
   const lethal = attacker.hp <= 0;
   if (lethal) {
-    removeUnit(state, attacker.id);
+    removeUnit(state, attacker.id, defender.faction);
     grantXp(state, defender, 2);
     if (defender.faction === 'olundar') {
       const spoils = claimSpoils(state, attacker.type);
@@ -4012,7 +4024,7 @@ export function useWarArt(state, unitId, targetId = null) {
     other.hp -= hit.damage;
     scorched.push({ ...hit, type: other.type, faction: other.faction });
     if (other.hp > 0) continue;
-    removeUnit(state, other.id);
+    removeUnit(state, other.id, unit.faction);
     if (state.units.includes(unit)) grantXp(state, unit, 2);
     if (other.faction === 'dead') claimSpoils(state, other.type);
     addMessage(state, `${other.name} burns in the firepot.`, 'good');
@@ -4052,11 +4064,15 @@ function calculateUnitDamage(state, attacker, defender) {
   return Math.max(1, damage);
 }
 
-function removeUnit(state, unitId) {
+function removeUnit(state, unitId, felledBy = null) {
   const fallen = state.units.find((u) => u.id === unitId);
   state.units = state.units.filter((u) => u.id !== unitId);
   if (state.selectedUnitId === unitId) state.selectedUnitId = null;
-  if (fallen?.captain && state.laurels) {
+  if (fallen?.captain && felledBy !== 'olundar') {
+    // Another banner's kill, or the grave taking its own, earns Olundar nothing, and it is
+    // only news if someone was there to see it.
+    if (isVisible(state, fallen.x, fallen.y)) addMessage(state, `${fallen.name} is cast down and the march loses its voice.`, 'good');
+  } else if (fallen?.captain && state.laurels) {
     state.laurels.captainsSlain += 1;
     recordTurnEvent(state, { kind: 'captain', name: fallen.name, x: fallen.x, y: fallen.y });
     addMessage(state, offerLaurel(state, 'captain', fallen.name)
@@ -4189,7 +4205,9 @@ export function startConstruction(state, builderId, buildingType, x, y) {
   const resources = state.factions.olundar.resources;
   if (!canAfford(resources, def.cost)) return { ok: false, reason: `Need ${formatCost(missingCost(resources, def.cost))}.` };
   payCost(resources, def.cost);
-  const building = addBuilding(state, buildingType, 'olundar', x, y, { turnsLeft: buildTurnsFor(state, buildingType) });
+  const turns = buildTurnsFor(state, buildingType);
+  const building = addBuilding(state, buildingType, 'olundar', x, y, { turnsLeft: turns });
+  building.workTurns = turns;
   if (hasLaurel(state, 'masterMasons') && ['wall', 'watchtower'].includes(buildingType)) {
     building.maxHp += 12;
     building.hp += 12;
@@ -4327,12 +4345,12 @@ export function performDiplomacy(state, targetFaction, actionId) {
     if ((actor.relations[targetFaction] ?? 0) >= 20) {
       if (targetFaction === 'dawn') {
         const spawn = findSpawnNear(state, 7, 16, 'olundar');
-        if (spawn) addUnit(state, 'spearGuard', 'olundar', spawn.x, spawn.y, { name: 'Dawnward Oath-Spear' });
+        if (spawn) welcomeCompany(state, addUnit(state, 'spearGuard', 'olundar', spawn.x, spawn.y, { name: 'Dawnward Oath-Spear' }));
       } else if (targetFaction === 'veyr') {
         gainResources(actor.resources, { gold: 30, iron: 8 });
       } else if (targetFaction === 'mire') {
         const spawn = findSpawnNear(state, 7, 16, 'olundar');
-        if (spawn) addUnit(state, 'scout', 'olundar', spawn.x, spawn.y, { name: 'Mireclan Guide' });
+        if (spawn) welcomeCompany(state, addUnit(state, 'scout', 'olundar', spawn.x, spawn.y, { name: 'Mireclan Guide' }));
       }
       addMessage(state, `${target.name} answers with emergency aid.`, 'good');
       aidOutcome = 'Aid answered';
@@ -4652,7 +4670,7 @@ function processConstructionAndTraining(state) {
           const unit = addUnit(state, current.unitType, building.faction, spawn.x, spawn.y);
           if (building.faction === 'olundar') {
             addMessage(state, `${unit.name} musters at ${building.name}.`, 'good');
-            if (hasLaurel(state, 'veteranCadre') && unitFights(unit)) grantXp(state, unit, UNIT_RANKS[1].minXp);
+            welcomeCompany(state, unit);
           }
         } else if (building.faction === 'olundar') {
           addMessage(state, `${building.name} cannot muster: all nearby tiles are blocked.`, 'danger');
@@ -5957,6 +5975,27 @@ export function serializeState(state) {
   return JSON.stringify(state);
 }
 
+// A save can be edited by hand or come from someone else. Ids and numbers are shown in the
+// page, so they must be exactly that.
+function normalizePieces(state) {
+  const number = (value, least = -Infinity) => (Number.isFinite(value) ? value : Math.max(least, Number(value) || 0));
+  // Ids end up in page attributes, so nothing but the plain ids the game makes may pass.
+  const plainId = (value) => String(value).replace(/[^\w:-]/g, '');
+  for (const piece of [...(Array.isArray(state.units) ? state.units : []), ...(Array.isArray(state.buildings) ? state.buildings : [])]) {
+    if (typeof piece.id !== 'string' || /[^\w:-]/.test(piece.id)) piece.id = plainId(piece.id);
+    for (const field of ['hp', 'maxHp', 'x', 'y', 'xp', 'fortified', 'turnsLeft', 'workTurns', 'upgraded']) {
+      if (field in piece && typeof piece[field] !== 'number') piece[field] = number(piece[field], 0);
+    }
+    for (const entry of Array.isArray(piece.queue) ? piece.queue : []) entry.turnsLeft = number(entry.turnsLeft, 0);
+  }
+  state.turn = number(state.turn, 1);
+  for (const message of Array.isArray(state.messages) ? state.messages : []) message.turn = number(message.turn, 0);
+  for (const faction of Object.values(state.factions || {})) {
+    for (const [name, amount] of Object.entries(faction?.resources || {})) faction.resources[name] = number(amount, 0);
+    if (faction && 'population' in faction) faction.population = number(faction.population, 0);
+  }
+}
+
 // Captains, standing orders, and war-art marks ride on units, so a save that was edited
 // or damaged by hand must not bring in shapes the rules do not expect.
 function normalizeUnitMarks(state) {
@@ -5981,6 +6020,7 @@ export function deserializeState(json) {
   if (state.version !== CURRENT_SAVE_VERSION) throw new Error('Save file version is not compatible with this prototype.');
   normalizeCampaignState(state);
   normalizeLaurels(state);
+  normalizePieces(state);
   normalizeUnitMarks(state);
   // Older builds lost the flag when Vorgath died to a counterblow, leaving a portal
   // that reformed forever. A loaded campaign with no Hollow Crown left has a broken Crown.

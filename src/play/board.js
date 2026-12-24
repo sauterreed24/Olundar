@@ -2591,7 +2591,7 @@ function drawScaffold(ctx, s, grown = 1) {
 }
 
 function workProgress(building) {
-  const total = BUILDING_TYPES[building.type]?.buildTurns || building.turnsLeft || 1;
+  const total = building.workTurns || BUILDING_TYPES[building.type]?.buildTurns || building.turnsLeft || 1;
   return Math.max(0, Math.min(1, 1 - building.turnsLeft / total));
 }
 
@@ -3824,7 +3824,7 @@ function yieldLabel(state, building, limit = 1) {
 
 export function plannedYieldLabel(state, type, x, y) {
   if (!type || !inBounds(x, y)) return '';
-  return yieldLabel(state, { type, x, y, upgraded: 0, turnsLeft: 0 });
+  return yieldLabel(state, { type, x, y, faction: 'olundar', upgraded: 0, turnsLeft: 0 });
 }
 
 function sitePlans(state, type, sites) {
@@ -3832,7 +3832,7 @@ function sitePlans(state, type, sites) {
   const scores = [];
   for (const id of sites || []) {
     const [x, y] = id.split(',').map(Number);
-    const income = incomeForBuilding(state, { type, x, y, upgraded: 0 });
+    const income = incomeForBuilding(state, { type, x, y, faction: 'olundar', upgraded: 0 });
     const score = Object.values(income).reduce((sum, amount) => sum + (Number(amount) || 0), 0);
     plans.set(id, { x, y, score, label: plannedYieldLabel(state, type, x, y), rich: false });
     scores.push(score);

@@ -59,10 +59,15 @@ export function knownGround(state, unit, x, y) {
   return !state.buildings.some((b) => b.x === x && b.y === y && isEnemy(state, unit.faction, b.faction));
 }
 
+// How far a unit goes in one coming turn that starts on `spot`.
+function strideFrom(state, unit, spot) {
+  return effectiveMoveRange(state, unit, { x: spot.x, y: spot.y });
+}
+
 // Cheapest known-ground cost from every tile to a goal, by walking outward from it.
 function distancesTo(state, unit, goals) {
   const dist = new Map();
-  const range = effectiveMoveRange(state, unit);
+  const range = strideFrom(state, unit, unit);
   const buckets = [];
   const put = (cost, spot) => {
     (buckets[cost] = buckets[cost] || []).push(spot);
@@ -95,25 +100,31 @@ export function planMarch(state, unit, x, y) {
   if (unit.x === x && unit.y === y) return null;
   const dist = distancesTo(state, unit, [{ x, y }]);
   if (!dist.has(key(unit.x, unit.y))) return null;
-  const range = Math.max(1, Math.min(unit.order?.pace || Infinity, effectiveMoveRange(state, unit)));
+  const pace = unit.order?.pace || Infinity;
+  // This turn's edict and road help the first leg only.
+  let range = Math.max(1, Math.min(pace, effectiveMoveRange(state, unit)));
   const path = [{ x: unit.x, y: unit.y }];
   let here = path[0];
   let left = canStillMove(unit) ? range : 0;
   let turns = canStillMove(unit) ? 1 : 0;
+  const usual = strideFrom(state, unit, unit);
+  const nextStride = (spot) => Math.max(1, Math.min(pace, strideFrom(state, unit, spot)));
+  if (!turns) range = nextStride(here);
   while ((here.x !== x || here.y !== y) && path.length < 400) {
     let best = null;
     for (const next of neighbors4(here.x, here.y)) {
       const to = dist.get(key(next.x, next.y));
       if (to === undefined) continue;
-      const step = Math.min(range, moveCostFor(state, unit, next.x, next.y, here));
-      if (!best || to + step < best.total) best = { x: next.x, y: next.y, step, total: to + step };
+      const cost = Math.min(usual, moveCostFor(state, unit, next.x, next.y, here));
+      if (!best || to + cost < best.total) best = { x: next.x, y: next.y, cost, total: to + cost };
     }
     if (!best) return null;
-    if (best.step > left) {
+    if (Math.min(range, best.cost) > left) {
       turns += 1;
+      range = nextStride(here);
       left = range;
     }
-    left -= best.step;
+    left -= Math.min(range, best.cost);
     here = { x: best.x, y: best.y, turn: turns };
     path.push(here);
   }
@@ -217,14 +228,23 @@ function exploreLeg(state, unit) {
   return moved.ok ? moved : null;
 }
 
+const etaNotes = new WeakMap();
+
 export function describeOrder(state, unit) {
   const order = unit?.order;
   if (!order) return '';
   if (order.type === 'explore') return 'Exploring on its own.';
   if (order.type === 'sentry') return 'Standing sentry until a foe draws near.';
+  // The dock asks for every company on each repaint, so keep the answer until something
+  // that could change it does.
+  const stamp = [state.turn, unit.x, unit.y, unit.moved, unit.hasActed, order.x, order.y, order.pace, effectiveMoveRange(state, unit)].join();
+  const known = etaNotes.get(unit);
+  if (known?.stamp === stamp) return known.text;
   const plan = planMarch(state, unit, order.x, order.y);
   const eta = plan ? ` · ${plan.turns} turn${plan.turns === 1 ? '' : 's'}` : '';
-  return `Marching to ${order.x},${order.y}${eta}.`;
+  const text = `Marching to ${order.x},${order.y}${eta}.`;
+  etaNotes.set(unit, { stamp, text });
+  return text;
 }
 
 export function setStandingOrder(state, unitId, order) {
@@ -239,17 +259,19 @@ export function setStandingOrder(state, unitId, order) {
   if (order.type === 'sentry') {
     unit.order = { type: 'sentry', hp: unit.hp };
     if (!unit.hasActed) {
-      const held = fortifyUnit(state, unit.id);
+      const held = fortifyUnit(state, unit.id, { quiet: true });
       restoreOrder(unit, { type: 'sentry', hp: unit.hp }, held);
     }
     return { ok: true, reason: `${unit.name} stands sentry and will call when a foe draws near.` };
   }
   if (order.type === 'explore') {
     if (UNIT_TYPES[unit.type]?.tags.includes('builder')) return { ok: false, reason: 'Engineers are needed at the works, not in the fog.' };
+    const before = unit.order;
     unit.order = { type: 'explore', hp: unit.hp, stuck: 0 };
     const leg = canStillMove(unit) ? exploreLeg(state, unit) : { ok: true };
     if (leg?.done) {
-      delete unit.order;
+      if (before) unit.order = before;
+      else delete unit.order;
       return { ok: false, reason: `${unit.name} finds no safe unexplored ground in reach.` };
     }
     return { ok: true, reason: `${unit.name} rides out to explore.`, ...pickLeg(leg) };
@@ -280,22 +302,24 @@ function settleArrival(state, unit) {
 }
 
 // Send every free fighting company to the same ground, each to its own tile, all at the
-// pace of the slowest foot soldier so the line arrives together.
+// pace of the slowest foot soldier so the line arrives together. Siege crews follow as
+// best they can. A leader already on the road there keeps its goal and slows to match.
 export function armyMarch(state, leaderId, x, y) {
   const leader = state.units.find((unit) => unit.id === leaderId && unit.faction === 'olundar');
   if (!leader) return { ok: false, reason: 'No controllable unit selected.' };
   if (!knownGround(state, leader, x, y)) return { ok: false, reason: 'No known road leads there.' };
   const foes = visibleFoes(state, leader);
+  const ahead = leader.order?.type === 'march' && leader.order.x === x && leader.order.y === y ? leader : null;
   const army = state.units
-    .filter((unit) => unit.faction === 'olundar' && !['engineer', 'scout'].includes(unit.type) && !unit.hasActed && !unit.moved)
+    .filter((unit) => unit.faction === 'olundar' && !['engineer', 'scout'].includes(unit.type) && !unit.hasActed && !unit.moved && unit !== ahead)
     .filter((unit) => unit.order?.type !== 'sentry')
     .filter((unit) => !foes.some((foe) => manhattan(foe.x, foe.y, unit.x, unit.y) <= threatReach(foe)))
     .sort((a, b) => manhattan(a.x, a.y, x, y) - manhattan(b.x, b.y, x, y));
   if (!army.length) return { ok: false, reason: 'No free company can march.' };
-  const foot = army.filter((unit) => !UNIT_TYPES[unit.type].tags.includes('siege')).map((unit) => UNIT_TYPES[unit.type].move);
+  const foot = [...army, ...(ahead ? [ahead] : [])].filter((unit) => !UNIT_TYPES[unit.type].tags.includes('siege')).map((unit) => UNIT_TYPES[unit.type].move);
   const pace = foot.length ? Math.min(...foot) : undefined;
   const goals = [];
-  for (let ring = 0; ring <= 6 && goals.length < army.length; ring += 1) {
+  for (let ring = 0; ring <= 6 && goals.length < army.length + 1; ring += 1) {
     for (let dy = -ring; dy <= ring; dy += 1) {
       for (const dx of ring === Math.abs(dy) ? [0] : [Math.abs(dy) - ring, ring - Math.abs(dy)]) {
         const spot = { x: x + dx, y: y + dy };
@@ -304,6 +328,10 @@ export function armyMarch(state, leaderId, x, y) {
         goals.push(spot);
       }
     }
+  }
+  if (ahead) {
+    const mine = goals.findIndex((spot) => spot.x === x && spot.y === y);
+    if (mine >= 0) goals.splice(mine, 1);
   }
   let sent = 0;
   let turns = 0;
@@ -320,6 +348,10 @@ export function armyMarch(state, leaderId, x, y) {
     turns = Math.max(turns, result.turns);
   }
   if (!sent) return { ok: false, reason: 'No free company can march there.' };
+  if (ahead && pace) {
+    ahead.order = { ...ahead.order, pace };
+    turns = Math.max(turns, planMarch(state, ahead, x, y)?.turns || 0);
+  }
   addMessage(state, `${sent} ${sent === 1 ? 'company sets' : 'companies set'} out for ${x},${y}.`, 'info');
   return { ok: true, sent, turns, reason: `${sent} ${sent === 1 ? 'company marches' : 'companies march'} for ${x},${y}: about ${turns} turn${turns === 1 ? '' : 's'}.` };
 }
@@ -331,7 +363,7 @@ export function advanceStandingOrders(state) {
   for (const unit of units.sort((a, b) => rank(a) - rank(b))) {
     const order = unit.order;
     if (order.type === 'sentry') {
-      restoreOrder(unit, order, fortifyUnit(state, unit.id));
+      restoreOrder(unit, order, fortifyUnit(state, unit.id, { quiet: true }));
       continue;
     }
     if (!canStillMove(unit)) continue;
