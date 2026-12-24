@@ -19,6 +19,7 @@ import {
   getMarchWaves,
   getDeadwalkerCampaign,
   getWarCouncil,
+  homeWatchFor,
   canStillMove,
   CAPTAIN_REACH,
   forecastWarArt,
@@ -1079,6 +1080,8 @@ function paintPieces(surface, state, frame, { hover, selectedUnit, selectedBuild
   paintImpacts(ctx, frame);
   if (!buildType && selectedBuildingId) {
     const selected = state.buildings.find((building) => building.id === selectedBuildingId);
+    const watch = homeWatchFor(selected);
+    if (watch) drawWatchReach(ctx, frame, selected, watch.range);
     const posted = new Set(stoodBeside(state, selected).map((unit) => unit.id));
     const near = new Set(reachersFor(state, selected).map((unit) => unit.id));
     for (const unit of state.units) {
@@ -1480,6 +1483,12 @@ export function warClock(state) {
       ? `${camp.stage}. ${camp.closest.name} is ${camp.closest.distance} from the capital.`
       : `${camp.stage}. ${camp.marchingCount} hunt the capital.`)
     : `${camp.stage}. First march in ${camp.turnsToMarch}.`;
+  if (camp.lastMarch) {
+    const { marching, turnsLeft } = camp.lastMarch;
+    const pour = `The Portal pours again ${turnsLeft <= 1 ? 'next turn' : `in ${turnsLeft}`}. Break it.`;
+    return { title: 'The Last March', detail: marching ? `${marching} dead make for Olundar Prime. ${pour}` : pour };
+  }
+  if (camp.breaking) return { title: 'Vorgath has fallen', detail: 'Tonight the horde turns on Olundar Prime. Break the Bone Portal.' };
   if (camp.broken) {
     return { title: 'The Crown is broken', detail: `${camp.remaining} dead remain. No more will rise. Break the Bone Portal.` };
   }
@@ -3605,7 +3614,32 @@ function drawBuildGhost(ctx, frame, buildType, hover, sites, state) {
     ctx.fillRect(rect.s * 0.12, rect.s * 0.4, rect.s * 0.76, rect.s * 0.22);
   }
   ctx.restore();
+  if (buildType === 'watchtower') drawWatchReach(ctx, frame, hover, homeWatchFor({ faction: 'olundar', type: 'watchtower', turnsLeft: 0 }).range);
   drawSiteChip(ctx, rect, plannedYieldLabel(state, buildType, hover.x, hover.y));
+}
+
+// The ground a watchtower or the capital covers with arrows each night.
+function drawWatchReach(ctx, frame, at, range) {
+  const inside = (x, y) => Math.abs(x - at.x) + Math.abs(y - at.y) <= range && inBounds(x, y);
+  ctx.save();
+  ctx.strokeStyle = 'rgba(196, 126, 28, 0.95)';
+  ctx.fillStyle = 'rgba(226, 164, 60, 0.13)';
+  ctx.lineWidth = Math.max(2, 2 * frame.dpr);
+  ctx.setLineDash([6 * frame.dpr, 4 * frame.dpr]);
+  ctx.beginPath();
+  for (let y = at.y - range; y <= at.y + range; y += 1) {
+    for (let x = at.x - range; x <= at.x + range; x += 1) {
+      if (!inside(x, y)) continue;
+      const r = tileRect(frame, x, y);
+      ctx.fillRect(r.x, r.y, r.s, r.s);
+      if (!inside(x, y - 1)) { ctx.moveTo(r.x, r.y); ctx.lineTo(r.x + r.s, r.y); }
+      if (!inside(x, y + 1)) { ctx.moveTo(r.x, r.y + r.s); ctx.lineTo(r.x + r.s, r.y + r.s); }
+      if (!inside(x - 1, y)) { ctx.moveTo(r.x, r.y); ctx.lineTo(r.x, r.y + r.s); }
+      if (!inside(x + 1, y)) { ctx.moveTo(r.x + r.s, r.y); ctx.lineTo(r.x + r.s, r.y + r.s); }
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawStrikePreview(ctx, frame, unit, strike) {

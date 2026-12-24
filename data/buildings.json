@@ -19,7 +19,7 @@
       "stone": 1,
       "influence": 1
     },
-    "text": "Seat of Olundar. Produces scouts and engineers, stores population, and projects vision."
+    "text": "Seat of Olundar. Produces scouts and engineers, stores population, and shoots the nearest dead each night."
   },
   "farm": {
     "id": "farm",
@@ -183,7 +183,7 @@
     ],
     "trains": [],
     "income": {},
-    "text": "Projects fog-breaking vision. Hills increase its strategic value."
+    "text": "Sees far through the fog and shoots the nearest dead each night."
   },
   "wall": {
     "id": "wall",

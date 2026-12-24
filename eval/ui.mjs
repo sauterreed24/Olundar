@@ -175,6 +175,7 @@ await step('A lost campaign ends on a recap with its cause and a personal record
     const state = rules.createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'ui-doomed' });
     const city = state.buildings.find((b) => b.faction === 'olundar' && b.type === 'city');
     city.hp = 1;
+    state.flags.gatesHeld = -1; // the gates have already held once
     state.units = state.units.filter((u) => Math.abs(u.x - city.x) + Math.abs(u.y - city.y) > 1);
     rules.addUnit(state, 'graveKnight', 'dead', city.x + 1, city.y);
     return rules.serializeState(state);

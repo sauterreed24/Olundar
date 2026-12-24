@@ -34,7 +34,21 @@
         8,
         15
       ],
-      "size": 2
+      "size": 2,
+      "later": {
+        "first": 30,
+        "every": 14,
+        "size": 2,
+        "growth": 0.34,
+        "cap": 4
+      }
+    },
+    "lastMarch": {
+      "horde": 5,
+      "every": 8,
+      "size": 1,
+      "growth": 0.5,
+      "cap": 3
     }
   },
   "standard": {
@@ -52,9 +66,9 @@
     "march": {
       "firstTurn": 12,
       "interval": 9,
-      "size": 3,
-      "growth": 1,
-      "cap": 8,
+      "size": 4,
+      "growth": 1.5,
+      "cap": 13,
       "menacePerTurn": 1,
       "captainHp": 4,
       "captainAttack": 1
@@ -65,7 +79,21 @@
         11,
         17
       ],
-      "size": 2
+      "size": 2,
+      "later": {
+        "first": 26,
+        "every": 10,
+        "size": 4,
+        "growth": 2,
+        "cap": 12
+      }
+    },
+    "lastMarch": {
+      "horde": 16,
+      "every": 5,
+      "size": 3,
+      "growth": 0.5,
+      "cap": 7
     }
   },
   "legion": {
@@ -89,8 +117,8 @@
       "firstTurn": 9,
       "interval": 7,
       "size": 3,
-      "growth": 1,
-      "cap": 10,
+      "growth": 1.5,
+      "cap": 14,
       "menacePerTurn": 2,
       "captainHp": 6,
       "captainAttack": 1
@@ -101,7 +129,21 @@
         9,
         14
       ],
-      "size": 3
+      "size": 3,
+      "later": {
+        "first": 22,
+        "every": 9,
+        "size": 5,
+        "growth": 2.5,
+        "cap": 14
+      }
+    },
+    "lastMarch": {
+      "horde": 16,
+      "every": 5,
+      "size": 3,
+      "growth": 0.5,
+      "cap": 8
     }
   },
   "hollowCrown": {
@@ -126,14 +168,14 @@
     "march": {
       "firstTurn": 6,
       "interval": 6,
-      "size": 5,
-      "growth": 2,
-      "cap": 16,
+      "size": 4,
+      "growth": 1,
+      "cap": 12,
       "menacePerTurn": 2,
       "captainHp": 10,
       "captainAttack": 2,
-      "boundHp": 4,
-      "boundAttack": 2
+      "boundHp": 2,
+      "boundAttack": 1
     },
     "raids": {
       "turns": [
@@ -141,7 +183,21 @@
         8,
         12
       ],
-      "size": 3
+      "size": 3,
+      "later": {
+        "first": 19,
+        "every": 8,
+        "size": 4,
+        "growth": 1,
+        "cap": 10
+      }
+    },
+    "lastMarch": {
+      "horde": 22,
+      "every": 5,
+      "size": 3,
+      "growth": 1,
+      "cap": 9
     }
   }
 }

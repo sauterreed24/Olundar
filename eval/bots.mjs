@@ -370,6 +370,7 @@ export function noviceTurn(state, rng, memo = {}) {
 // Builds an economy, holds near the capital until it has an army, focus-fires
 // with forecasts (archers first, avoids lethal counterblows), pulls wounded units
 // back to heal, then marches on Vorgath with onagers and breaks the portal.
+const HOME_GUARD = 3;
 export function skilledTurn(state, rng, memo) {
   const capital = capitalOf(state);
   if (!capital) return;
@@ -382,7 +383,7 @@ export function skilledTurn(state, rng, memo) {
   // ---- Economy: engineers follow a build order.
   const order = [
     ['farm', 2], ['mine', 1], ['lumberCamp', 2], ['archeryYard', 1], ['mine', 2], ['farm', 3],
-    ['shrine', 1], ['workshop', 1], ['farm', 4], ['mine', 3], ['lumberCamp', 3]
+    ['shrine', 1], ['watchtower', 2], ['workshop', 1], ['farm', 4], ['mine', 3], ['lumberCamp', 3]
   ];
   const minable = mineableTiles(state).some((t) => isTileSupplied(state, t.x, t.y));
   for (const eng of mine(state).filter((u) => u.type === 'engineer')) {
@@ -429,6 +430,16 @@ export function skilledTurn(state, rng, memo) {
   const ready = army.filter((u) => u.hp >= 0.6 * (u.maxHp || 1));
   const offensive = memo.offensive || (ready.length >= 9 && state.turn >= 20) || state.flags.bossSlain;
   memo.offensive = offensive && army.length >= 5;
+  // Barrows keep opening near home, so the push leaves a small guard behind.
+  // When the city is hurt, more companies turn back for it.
+  const guards = new Set((memo.guards || []).filter((id) => army.some((u) => u.id === id)));
+  if (memo.offensive) {
+    for (const u of [...army].sort((a, b) => manhattan(a.x, a.y, capital.x, capital.y) - manhattan(b.x, b.y, capital.x, capital.y))) {
+      if (guards.size >= (capital.hp < 0.6 * capital.maxHp ? HOME_GUARD * 3 : HOME_GUARD)) break;
+      if (u.type !== 'onager') guards.add(u.id);
+    }
+  }
+  memo.guards = [...guards];
   const objective = state.flags.bossSlain ? portal : (boss || portal);
 
   // When War Coffers trial is enabled, spend banked surplus on Sun-Steel during clashes or Emergency Levy under threat.
@@ -460,7 +471,7 @@ export function skilledTurn(state, rng, memo) {
       else stepToward(state, unit, capital.x + 4, capital.y);
       continue;
     }
-    if (wounded && !memo.offensive) {
+    if (wounded && (!memo.offensive || guards.has(unit.id))) {
       const pick = bestStrikeHere(state, unit);
       if (pick && pick.f.lethal && !(pick.f.counter > 0)) {
         doStrike(state, unit, pick.target);
@@ -475,7 +486,7 @@ export function skilledTurn(state, rng, memo) {
       continue;
     }
     if (!canStillMove(unit)) continue;
-    if (memo.offensive && objective) {
+    if (memo.offensive && objective && !guards.has(unit.id)) {
       // Advance as a vanguard: pace against the lead 9 units, not fresh recruits back at the capital.
       const myD = gatherDist?.get(key(unit.x, unit.y)) ?? 99;
       const others = army.filter((u) => u.id !== unit.id).map((u) => gatherDist?.get(key(u.x, u.y)) ?? 99).sort((a, b) => a - b);
@@ -510,6 +521,8 @@ function councilBuildOrder(state) {
     m = text.match(/Hill Mine on the \w+ at (\d+),(\d+)/);
     if (m) return { type: 'mine', x: Number(m[1]), y: Number(m[2]) };
     if (/Hill Mine/.test(text)) return { type: 'mine' };
+    m = text.match(/Signal Watchtower at (\d+),(\d+)/);
+    if (m) return { type: 'watchtower', x: Number(m[1]), y: Number(m[2]) };
   }
   return null;
 }
