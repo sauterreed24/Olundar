@@ -5957,11 +5957,31 @@ export function serializeState(state) {
   return JSON.stringify(state);
 }
 
+// Captains, standing orders, and war-art marks ride on units, so a save that was edited
+// or damaged by hand must not bring in shapes the rules do not expect.
+function normalizeUnitMarks(state) {
+  if (!Array.isArray(state.units)) return;
+  const whole = (value) => Math.max(0, Math.floor(Number(value) || 0));
+  for (const unit of state.units) {
+    if (unit.captain) {
+      if (CAPTAIN_TRAITS[unit.captain.trait]) unit.captain = { trait: unit.captain.trait, attack: whole(unit.captain.attack), since: whole(unit.captain.since) };
+      else delete unit.captain;
+    }
+    for (const field of ['bound', 'marked', 'artReady']) if (field in unit) unit[field] = whole(unit[field]);
+    if (!unit.order) continue;
+    const { type, x, y, pace } = unit.order;
+    const sound = ['explore', 'sentry'].includes(type) || (type === 'march' && Number.isInteger(x) && Number.isInteger(y) && inBounds(x, y));
+    if (!sound || unit.faction !== 'olundar') delete unit.order;
+    else if (pace !== undefined && !(pace >= 1)) delete unit.order.pace;
+  }
+}
+
 export function deserializeState(json) {
   const state = JSON.parse(json);
   if (state.version !== CURRENT_SAVE_VERSION) throw new Error('Save file version is not compatible with this prototype.');
   normalizeCampaignState(state);
   normalizeLaurels(state);
+  normalizeUnitMarks(state);
   // Older builds lost the flag when Vorgath died to a counterblow, leaving a portal
   // that reformed forever. A loaded campaign with no Hollow Crown left has a broken Crown.
   if (Array.isArray(state.units) && state.status === 'playing' && !state.flags.bossSlain

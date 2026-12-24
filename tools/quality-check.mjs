@@ -3,14 +3,18 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AMBIENT_TILE_FADE_SECONDS, AUDIO_CUES, MUSIC_CROSSFADE_SECONDS, ambientTileTargetsForContext, audioCueForCommand, musicLayerTargetsForMode, validateAudioCueRegistry } from '../src/audio.js';
-import { BUILDING_TYPES, COSMETICS, CRISIS_AFTERMATH_EVENTS, CRISIS_EVENTS, DIFFICULTY_PRESETS, DIPLOMATIC_PROMISES, FIELD_ORDERS, MAP_HEIGHT, MAP_LENSES, MAP_WIDTH, SCENARIOS, SUN_EDICTS, TERRAIN, UNIT_TYPES, WAR_AIMS, getContentBundle } from '../src/content.js';
+import { BUILDING_TYPES, CAPTAIN_TRAITS, COSMETICS, CRISIS_AFTERMATH_EVENTS, CRISIS_EVENTS, DIFFICULTY_PRESETS, DIPLOMATIC_PROMISES, FIELD_ORDERS, LAURELS, MAP_HEIGHT, MAP_LENSES, MAP_WIDTH, SCENARIOS, SUN_EDICTS, TERRAIN, UNIT_TYPES, WAR_AIMS, WAR_ARTS, getContentBundle } from '../src/content.js';
 import { dataFilesExist, loadContentSync } from '../src/engine/content-loader.js';
 import { validateContentSchema } from '../src/engine/entity-factory.js';
 import {
   Command,
   CommandHistory,
   attackCommand,
+  armyMarchCommand,
   buildCommand,
+  laurelCommand,
+  standingOrderCommand,
+  warArtCommand,
   getCommandHistory,
   moveCommand,
   trainCommand
@@ -74,9 +78,15 @@ import {
   getRallyForecast,
   formatCampaignChronicle,
   unitRank,
-  getMarchWaves
+  getMarchWaves,
+  forecastWarArt,
+  useWarArt,
+  warArtStatus,
+  strikeModifiers
 } from '../src/rules.js';
-import { movementField } from '../src/play/board.js';
+import { dangerZone, movementField } from '../src/play/board.js';
+import { chooseLaurel, offerLaurel, pendingLaurel } from '../src/laurels.js';
+import { armyMarch, endTurnWithOrders, planMarch, setStandingOrder } from '../src/orders.js';
 import { createSaveSlot, defaultSaveSlotName, parseSaveSlots, removeSaveSlot, serializeSaveSlots, upsertSaveSlot } from '../src/saveSlots.js';
 import { importSaveSnapshot, importedSlotName } from '../src/saveTransfer.js';
 import { MOD_PACK_TYPE, createModPackArchive, parseModPackArchive } from '../src/mod-packs.js';
@@ -2444,6 +2454,213 @@ check('Round 9 rich building cards, quick-strike strip, Siege Ops Locate, Weekly
 
   const html = readProjectFile('index.html');
   assert(html.includes('id="guideTop"'), 'index.html must include the #guideTop map control button.');
+});
+
+// An open field to fight on: flat, fully seen, and empty of everything but what a check adds.
+function proving(seed = 'quality-proving') {
+  const state = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed });
+  const city = state.buildings.find((b) => b.faction === 'olundar' && b.type === 'city');
+  state.units = [];
+  state.buildings = [city];
+  for (const tile of state.map.tiles) Object.assign(tile, { terrain: 'plains', road: false, blight: 0 });
+  state.revealed = state.revealed.map(() => true);
+  state.visible = state.visible.map(() => true);
+  const at = { x: city.x + 6, y: city.y };
+  const place = (type, faction, dx, dy = 0) => addUnit(state, type, faction, at.x + dx, at.y + dy);
+  return { state, city, at, place };
+}
+
+check('Laurels are seeded, last the campaign, and change what they say they change', () => {
+  assert(Object.keys(LAURELS).length === 15 && ['legion', 'valley', 'sun'].every((school) => Object.values(LAURELS).some((l) => l.school === school)), 'Fifteen laurels across three schools.');
+  const deal = () => {
+    const { state } = proving();
+    offerLaurel(state, 'firstBlood');
+    return pendingLaurel(state).options;
+  };
+  assert(deal().join() === deal().join(), 'The same campaign must be dealt the same hand.');
+  assert(new Set(deal().map((id) => LAURELS[id].school)).size === 3, 'A full deck should offer one laurel from each school.');
+
+  const { state, place } = proving();
+  const legion = place('legionary', 'olundar', 0);
+  const thrall = place('boneThrall', 'dead', 1);
+  thrall.hp = 1;
+  assert(attackUnit(state, legion.id, thrall.id).targetDestroyed, 'The setup strike should kill.');
+  assert(pendingLaurel(state)?.reason === 'firstBlood', 'First blood must offer a laurel.');
+  const second = place('boneThrall', 'dead', 1);
+  second.hp = 1;
+  legion.hasActed = false;
+  attackUnit(state, legion.id, second.id);
+  assert(state.laurels.pending.length === 1, 'First blood is paid only once.');
+  assert(!chooseLaurel(state, 'not-a-laurel').ok, 'Only an offered laurel can be taken.');
+  const pick = pendingLaurel(state).options[0];
+  assert(chooseLaurel(state, pick).ok && state.laurels.owned.includes(pick) && !pendingLaurel(state), 'Choosing must settle the offer.');
+  for (let round = 0; round < 30; round += 1) offerLaurel(state, 'captain');
+  while (pendingLaurel(state)) assert(chooseLaurel(state, pendingLaurel(state).options[0]).ok, 'A waiting offer must always be choosable.');
+  assert(new Set(state.laurels.owned).size === state.laurels.owned.length && state.laurels.owned.length === 15, 'Every laurel can be won once and no draft can be left over.');
+
+  const cadre = proving();
+  const horse = cadre.place('cavalry', 'olundar', 0);
+  const before = effectiveMoveRange(cadre.state, horse);
+  cadre.state.laurels.owned = ['thunderingHooves'];
+  assert(effectiveMoveRange(cadre.state, horse) === before + 1, 'Thundering Hooves must lengthen the ride.');
+  const archer = cadre.place('archer', 'olundar', 0, 1);
+  const mark = cadre.place('boneThrall', 'dead', 2, 1);
+  const plain = forecastUnitAttack(cadre.state, archer.id, mark.id).damage;
+  cadre.state.laurels.owned = ['volleyDrill'];
+  assert(forecastUnitAttack(cadre.state, archer.id, mark.id).damage === plain + 2, 'Volley Drill must show in the forecast.');
+  archer.moved = true;
+  assert(forecastUnitAttack(cadre.state, archer.id, mark.id).damage === plain, 'Volley Drill is only for archers who stood still.');
+});
+
+check('March captains are named, bend the fight around them, and pay a laurel when felled', () => {
+  const state = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-captain' });
+  let march = null;
+  for (let turn = 0; turn < 30 && !march; turn += 1) {
+    endTurn(state);
+    march = state.turnEvents.find((event) => event.kind === 'march');
+  }
+  const captain = state.units.find((unit) => unit.captain);
+  assert(march?.captain && captain?.name === march.captain && CAPTAIN_TRAITS[captain.captain.trait], 'A march must set out under a named captain with a known trait.');
+  assert(captain.maxHp > UNIT_TYPES[captain.type].hp, 'A captain must be hardier than its rank.');
+  assert(getMarchWaves(state).some((wave) => wave.captain === captain.name), 'The gathering must name its captain.');
+  const loaded = deserializeState(serializeState(state));
+  assert(loaded.units.some((unit) => unit.id === captain.id && unit.captain?.trait === captain.captain.trait), 'A captain must survive a save.');
+
+  const field = proving();
+  const legion = field.place('legionary', 'olundar', 0);
+  const thrall = field.place('boneThrall', 'dead', 1);
+  const base = forecastUnitAttack(field.state, legion.id, thrall.id).damage;
+  const knight = field.place('graveKnight', 'dead', 2);
+  knight.captain = { trait: 'bulwark', attack: 1, since: 1 };
+  assert(forecastUnitAttack(field.state, legion.id, thrall.id).damage === base - 1, 'A Bulwark must shield the dead beside it.');
+  field.state.units = field.state.units.filter((unit) => unit !== thrall);
+  legion.x = knight.x - 1;
+  knight.hp = 1;
+  attackUnit(field.state, legion.id, knight.id);
+  assert(field.state.laurels.captainsSlain === 1 && field.state.laurels.pending.some((offer) => offer.reason === 'captain'), 'Felling a captain must be counted and paid.');
+});
+
+check('A pincer rewards both sides of the line equally and is named in the forecast', () => {
+  const { state, place } = proving();
+  const legion = place('legionary', 'olundar', 0);
+  const thrall = place('boneThrall', 'dead', 1);
+  const alone = forecastUnitAttack(state, legion.id, thrall.id).damage;
+  const friend = place('spearGuard', 'olundar', 2);
+  const pinched = forecastUnitAttack(state, legion.id, thrall.id);
+  assert(pinched.damage === alone + 2 && pinched.modifiers.some((item) => item.label === 'pincer'), 'A friend on the far side must add 2 and say so.');
+  friend.y += 1;
+  assert(forecastUnitAttack(state, legion.id, thrall.id).damage === alone, 'A friend at the shoulder is no pincer.');
+  const { state: other, place: put } = proving();
+  const target = put('legionary', 'olundar', 0);
+  const biter = put('boneThrall', 'dead', 1);
+  assert(!strikeModifiers(other, biter, target).length, 'No modifiers on a plain blow.');
+  put('boneThrall', 'dead', -1);
+  assert(strikeModifiers(other, biter, target).some((item) => item.label === 'pincer'), 'The dead can close a pincer too.');
+});
+
+check('War arts do exactly what their preview says and then need rest', () => {
+  for (const [type, art] of Object.entries(WAR_ARTS)) assert(UNIT_TYPES[type]?.faction !== 'dead' && art.cooldown >= 1 && art.text, `${type} needs a sound war art.`);
+  const bash = proving();
+  const legion = bash.place('legionary', 'olundar', 0);
+  const thrall = bash.place('boneThrall', 'dead', 1);
+  thrall.hp = thrall.maxHp = 40;
+  const preview = forecastWarArt(bash.state, legion.id, thrall.id);
+  const hit = useWarArt(bash.state, legion.id, thrall.id);
+  assert(hit.ok && thrall.x === preview.push.x && thrall.hp === 40 - preview.damage && legion.hp === legion.maxHp, 'Shield Bash must shove, wound as shown, and take nothing back.');
+  assert(legion.hasActed && !warArtStatus(bash.state, legion).ready && warArtStatus(bash.state, legion).cooldown === 3, 'An art spends the action and goes on cooldown.');
+  const wall = proving();
+  const basher = wall.place('legionary', 'olundar', 0);
+  const cornered = wall.place('boneThrall', 'dead', 1);
+  wall.place('boneThrall', 'dead', 2);
+  const crush = forecastWarArt(wall.state, basher.id, cornered.id);
+  assert(!crush.push && crush.damage === forecastUnitAttack(wall.state, basher.id, cornered.id).damage + 3, 'A foe with no room must be crushed for 3 more.');
+
+  const pin = proving();
+  const archer = pin.place('archer', 'olundar', 0);
+  const knight = pin.place('graveKnight', 'dead', 3);
+  knight.hp = knight.maxHp = 60;
+  knight.march = true;
+  assert(useWarArt(pin.state, archer.id, knight.id).ok && knight.pinned, 'Pinning Volley must pin.');
+  const zone = dangerZone(pin.state);
+  assert(zone.has(`${knight.x - 1},${knight.y}`) && !zone.has(`${knight.x - 2},${knight.y}`), 'The danger overlay must know a pinned foe cannot step.');
+  const stood = `${knight.x},${knight.y}`;
+  endTurn(pin.state);
+  assert(`${knight.x},${knight.y}` === stood && !knight.pinned, 'A pinned foe holds still for one turn, then is free.');
+
+  const ride = proving();
+  const horse = ride.place('cavalry', 'olundar', 0);
+  const prey = ride.place('boneThrall', 'dead', 4);
+  prey.hp = prey.maxHp = 60;
+  const home = { x: horse.x, y: horse.y };
+  assert(moveUnit(ride.state, horse.id, prey.x - 1, prey.y).ok && useWarArt(ride.state, horse.id, prey.id).ok, 'The ride and strike should land.');
+  assert(horse.x === home.x && horse.y === home.y && horse.hp === horse.maxHp, 'Strike and Wheel must bring the riders home unhurt.');
+
+  const fire = proving();
+  const onager = fire.place('onager', 'olundar', 0);
+  const foe = fire.place('boneThrall', 'dead', 2);
+  const beside = fire.place('boneThrall', 'dead', 3);
+  const friend = fire.place('legionary', 'olundar', 2, 1);
+  const hp = [beside.hp, friend.hp];
+  useWarArt(fire.state, onager.id, foe.id);
+  assert(beside.hp === hp[0] - 3 && friend.hp === hp[1], 'The Firepot scorches foes beside the target and never a friend.');
+
+  const mend = proving();
+  const engineer = addUnit(mend.state, 'engineer', 'olundar', mend.city.x + 1, mend.city.y);
+  assert(!useWarArt(mend.state, engineer.id).ok, 'Nothing to mend, nothing spent.');
+  mend.city.hp -= 5;
+  assert(useWarArt(mend.state, engineer.id).heal === 5 && mend.city.hp === mend.city.maxHp, 'Mend Works must not overheal.');
+});
+
+check('Standing orders walk only known ground, halt for foes, and can be undone', () => {
+  const { state, place, city } = proving();
+  const legion = place('legionary', 'olundar', 0);
+  const goal = { x: legion.x + 7, y: legion.y };
+  const plan = planMarch(state, legion, goal.x, goal.y);
+  assert(plan.turns === 4, `A seven-tile march at pace 2 takes 4 turns, planned ${plan.turns}.`);
+  assert(setStandingOrder(state, legion.id, { type: 'march', ...goal }).ok && legion.x === goal.x - 5, 'The first leg is walked at once.');
+  assert(!getReadyOlundarUnits(state).includes(legion), 'A marching company owes no order.');
+  for (let turn = 1; turn < plan.turns; turn += 1) endTurnWithOrders(state);
+  endTurnWithOrders(state);
+  assert(legion.x === goal.x && !legion.order, 'It must arrive on the planned turn and ask for orders.');
+
+  const wary = proving();
+  const scout = wary.place('scout', 'olundar', 0);
+  setStandingOrder(wary.state, scout.id, { type: 'sentry' });
+  assert(scout.fortified > 0 && scout.order?.type === 'sentry', 'A sentry digs in.');
+  assert(!endTurnWithOrders(wary.state).length && scout.order, 'A quiet night keeps the sentry posted.');
+  wary.place('boneThrall', 'dead', 4);
+  assert(endTurnWithOrders(wary.state).some((halt) => halt.unitId === scout.id) && !scout.order, 'A foe in sight must wake the sentry.');
+
+  const fog = proving();
+  const walker = fog.place('legionary', 'olundar', 0);
+  fog.state.revealed[(walker.y) * MAP_WIDTH + walker.x + 8] = false;
+  assert(!planMarch(fog.state, walker, walker.x + 8, walker.y) && !setStandingOrder(fog.state, walker.id, { type: 'march', x: walker.x + 8, y: walker.y }).ok, 'An unexplored tile must refuse a march without saying what is there.');
+
+  const host = proving();
+  const lead = host.place('legionary', 'olundar', 0);
+  host.place('archer', 'olundar', 0, 1);
+  const engineer = host.place('engineer', 'olundar', 0, -1);
+  const history = new CommandHistory();
+  const sent = history.execute(armyMarchCommand(lead.id, lead.x + 6, lead.y), host.state);
+  assert(sent.ok && sent.sent === 2 && !engineer.order, 'The army march takes the fighting companies and leaves the engineers.');
+  assert(history.undo(host.state).ok && host.state.units.every((unit) => !unit.order && !unit.moved), 'One undo must take back the whole army march.');
+  assert(city.hp === city.maxHp, 'The proving ground stays quiet.');
+});
+
+check('Saves from before laurels load cleanly, and damaged marks are dropped', () => {
+  const { state, place } = proving();
+  const legion = place('legionary', 'olundar', 0);
+  const old = JSON.parse(serializeState(state));
+  delete old.laurels;
+  const loaded = deserializeState(JSON.stringify(old));
+  assert(loaded.laurels.owned.length === 0 && loaded.laurels.pending.length === 0, 'An old save starts with no laurels and no debts.');
+  const bent = JSON.parse(serializeState(state));
+  bent.laurels = { owned: ['nope', 'shieldWall', 'shieldWall'], pending: [{ reason: '<b>', options: ['nope'] }, 7], captainsSlain: 'x' };
+  Object.assign(bent.units.find((unit) => unit.id === legion.id), { order: { type: 'march', x: 'a', y: 2 }, captain: { trait: 'x', attack: '<img>' }, artReady: 'soon' });
+  const mended = deserializeState(JSON.stringify(bent));
+  const unit = mended.units.find((item) => item.id === legion.id);
+  assert(mended.laurels.owned.join() === 'shieldWall' && !mended.laurels.pending.length && mended.laurels.captainsSlain === 0, 'Unknown laurels must be dropped.');
+  assert(!unit.order && !unit.captain && unit.artReady === 0, 'Broken orders, captains, and cooldowns must be dropped.');
 });
 
 for (const { name, fn } of checks) {
