@@ -14,7 +14,6 @@ import {
   effectiveMoveRange,
   forecastBuildingAttack,
   forecastUnitAttack,
-  getWarCouncil,
   getUnitDef,
   isRevealed,
   isTileSupplied,
@@ -30,6 +29,7 @@ import {
   warArtStatus
 } from '../src/rules.js';
 import { chooseLaurel, pendingLaurel } from '../src/laurels.js';
+import { followWarPlan, getWarPlan } from '../src/plan.js';
 import { hasTrial } from '../src/trials.js';
 
 const key = (x, y) => `${x},${y}`;
@@ -332,12 +332,14 @@ export function noviceTurn(state, rng, memo = {}) {
     if (b.faction !== 'olundar' || b.turnsLeft > 0) continue;
     for (const t of BUILDING_TYPES[b.type].trains || []) options.push({ b, t });
   }
-  if (options.length && rng() < 0.7) {
+  if (!memo.planned && options.length && rng() < 0.7) {
     const pick = options[Math.floor(rng() * options.length)];
     startTraining(state, pick.b.id, pick.t);
   }
   for (const unit of mine(state)) {
-    if (!state.units.includes(unit) || unit.hasActed || memo.skip?.has(unit.id)) continue;
+    if (!state.units.includes(unit) || unit.hasActed || unit.order) continue;
+    if (memo.planned && unit.type === 'engineer') continue; // the plan has the engineers
+    if (memo.close < Infinity && !visibleFoes(state).some((foe) => manhattan(foe.x, foe.y, unit.x, unit.y) <= memo.close)) continue;
     if (rng() < 0.33) continue; // forgot about it
     if (unit.type === 'engineer') {
       const choices = ['farm', 'lumberCamp', 'mine', 'watchtower'];
@@ -510,73 +512,33 @@ export function skilledTurn(state, rng, memo) {
 }
 
 // ---------------------------------------------------------------- Guided novice
-// A first-time player who reads the War Council and does what it literally says
-// with their engineers (and otherwise plays like the novice). It measures whether
-// the in-game advice can actually be followed.
-function councilBuildOrder(state) {
-  for (const item of getWarCouncil(state).priorities) {
-    const text = item.text || '';
-    let m = text.match(/Frontier Outpost at (\d+),(\d+)/);
-    if (m) return { type: 'outpost', x: Number(m[1]), y: Number(m[2]) };
-    m = text.match(/Hill Mine on the \w+ at (\d+),(\d+)/);
-    if (m) return { type: 'mine', x: Number(m[1]), y: Number(m[2]) };
-    if (/Hill Mine/.test(text)) return { type: 'mine' };
-    m = text.match(/Signal Watchtower at (\d+),(\d+)/);
-    if (m) return { type: 'watchtower', x: Number(m[1]), y: Number(m[2]) };
+// A first-time player who presses the War Plan's button until it has nothing more to
+// say, and otherwise fights like the novice. It measures whether the advice wins wars.
+// "Four companies stand before the Bone Pit. Strike." The guided player does as told.
+function storm(state, rng) {
+  const plan = getWarPlan(state);
+  if (!['march', 'vorgath', 'portal'].includes(plan?.id) || plan.x === undefined) return;
+  for (const unit of mine(state)) {
+    if (!state.units.includes(unit) || unit.hasActed || unit.order || ['engineer', 'scout'].includes(unit.type)) continue;
+    if (unit.hp < 0.6 * unit.maxHp || manhattan(unit.x, unit.y, plan.x, plan.y) > 7 || rng() < 0.33) continue;
+    let here = attackOptionsFor(state, unit);
+    if (!here.length) {
+      stepToward(state, unit, plan.x, plan.y);
+      here = unit.hasActed ? [] : attackOptionsFor(state, unit);
+    }
+    if (here.length) doStrike(state, unit, here[0]);
   }
-  return null;
 }
 
 export function guidedTurn(state, rng, memo) {
-  memo.skip = new Set();
-  for (const eng of mine(state).filter((u) => u.type === 'engineer')) {
-    if (eng.hasActed) continue;
-    const order = councilBuildOrder(state);
-    if (!order) continue;
-    if (order.x === undefined) {
-      // No place named: try the build beside the engineer, as a player clicking Hill Mine would.
-      for (const n of neighbors4(eng.x, eng.y)) {
-        if (canBuildOn(state, order.type, n.x, n.y).ok && startConstruction(state, eng.id, order.type, n.x, n.y).ok) break;
-      }
-      continue;
-    }
-    if (manhattan(eng.x, eng.y, order.x, order.y) <= 1 && canBuildOn(state, order.type, order.x, order.y).ok) {
-      startConstruction(state, eng.id, order.type, order.x, order.y);
-    } else if (canStillMove(eng)) {
-      // Walk to a tile beside the named site (standing on it would block the build).
-      const field = reach(state, eng);
-      let best = null;
-      for (const spot of field.values()) {
-        const d = manhattan(spot.x, spot.y, order.x, order.y);
-        const score = d === 0 ? 99 : d;
-        if (!best || score < best.score || (score === best.score && spot.cost < best.cost)) best = { ...spot, score };
-      }
-      if (best && best.score < 99 && (best.x !== eng.x || best.y !== eng.y)) moveTo(state, eng, best.x, best.y);
-      if (manhattan(eng.x, eng.y, order.x, order.y) === 1 && !eng.hasActed && canBuildOn(state, order.type, order.x, order.y).ok) {
-        startConstruction(state, eng.id, order.type, order.x, order.y);
-      }
-    }
-    memo.skip.add(eng.id); // the engineer is committed to the advice this turn
-  }
-  // "Send the scout along the roads": the scout follows the road out of the valley.
-  const capital = capitalOf(state);
-  if (capital && getWarCouncil(state).priorities.some((p) => /scout along the roads/.test(p.text || ''))) {
-    for (const scout of mine(state).filter((u) => u.type === 'scout' && canStillMove(u))) {
-      let best = null;
-      for (const spot of reach(state, scout).values()) {
-        const tile = tileAt(state, spot.x, spot.y);
-        if (!tile.road) continue;
-        const d = manhattan(spot.x, spot.y, capital.x, capital.y) + (memo.roadVisits?.[key(spot.x, spot.y)] ? -6 : 0);
-        if (!best || d > best.d) best = { ...spot, d };
-      }
-      if (best && (best.x !== scout.x || best.y !== scout.y)) {
-        moveTo(state, scout, best.x, best.y);
-        memo.roadVisits = memo.roadVisits || {};
-        memo.roadVisits[key(best.x, best.y)] = true;
-        memo.skip.add(scout.id);
-      }
-    }
-  }
+  memo.planned = true;
+  // Companies with a foe close by fight first, as a player with an enemy on the screen
+  // would. The plan moves the rest, and whoever is left over fights like the novice.
+  memo.close = 5;
+  noviceTurn(state, rng, memo);
+  memo.close = Infinity;
+  for (let press = 0; press < 12; press += 1) if (!followWarPlan(state).ok) break;
+  storm(state, rng);
   noviceTurn(state, rng, memo);
 }
 

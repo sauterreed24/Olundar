@@ -1282,17 +1282,17 @@ export function getWarCouncil(state) {
     if (!hasOperationalBuilding(state, 'mine') && !state.buildings.some((b) => b.faction === 'olundar' && b.type === 'mine')) priorities.push({ tone: 'info', text: getIronRoute(state).advice });
     const camp = getDeadwalkerCampaign(state);
     // Each unshift lands above the last, so these run from least to most urgent.
-    if (homeIsBare(state)) priorities.unshift({ tone: 'danger', text: 'Olundar Prime stands nearly unguarded. Barrows open near home, so keep three companies within reach of the walls.' });
-    if (camp.breaking) priorities.unshift({ tone: 'danger', text: 'Vorgath has fallen. Tonight the horde turns on Olundar Prime. Send companies home, and march the rest on the Bone Portal.' });
-    if (camp.lastMarch) priorities.unshift({ tone: 'danger', text: 'The Last March is on Olundar Prime. Break the Bone Portal to end it, and keep a guard at the walls until it falls.' });
+    if (homeIsBare(state)) priorities.unshift({ tone: 'danger', urgent: true, text: 'Olundar Prime stands nearly unguarded. Barrows open near home, so keep three companies within reach of the walls.' });
+    if (camp.breaking) priorities.unshift({ tone: 'danger', urgent: true, text: 'Vorgath has fallen. Tonight the horde turns on Olundar Prime. Send companies home, and march the rest on the Bone Portal.' });
+    if (camp.lastMarch) priorities.unshift({ tone: 'danger', urgent: true, text: 'The Last March is on Olundar Prime. Break the Bone Portal to end it, and keep a guard at the walls until it falls.' });
     const seat = olundarCapital(state);
-    if (seat && state.flags.gatesHeld === state.turn) priorities.unshift({ tone: 'danger', text: `The gates held, and ${seat.name} stands at ${seat.hp} HP. They will not hold again: clear the dead from the walls now.` });
+    if (seat && state.flags.gatesHeld === state.turn) priorities.unshift({ tone: 'danger', urgent: true, text: `The gates held, and ${seat.name} stands at ${seat.hp} HP. They will not hold again: clear the dead from the walls now.` });
     const tower = watchSite(state);
     if (tower) priorities.push({ tone: 'info', text: `Raise a Signal Watchtower at ${tower.x},${tower.y}. It shoots the dead that come within ${HOME_WATCH.watchtower.range} tiles, every night.` });
     if (!hasOperationalBuilding(state, 'archeryYard')) priorities.push({ tone: 'info', text: 'Build an Archery Yard before the first major Deadwalker push reaches your roads.' });
     if (discoveredLiving > 0 && !Object.values(faction.pacts).some(Boolean)) priorities.push({ tone: 'info', text: 'Turn first contact into a Survival Pact for shared vision and emergency aid.' });
     if (knownDead && !hasOperationalBuilding(state, 'workshop')) priorities.push({ tone: 'danger', text: 'Deadwalker infrastructure is known. Prepare a Siege Workshop and onagers before entering blight.' });
-    if ((faction.resources.morale || 0) <= 3) priorities.push({ tone: 'danger', text: 'Morale is close to collapse. Build a Sun Shrine or stabilize food and upkeep.' });
+    if ((faction.resources.morale || 0) <= 3) priorities.push({ tone: 'danger', urgent: true, text: 'Morale is close to collapse. Build a Sun Shrine or stabilize food and upkeep.' });
     if (!priorities.length) priorities.push({ tone: 'good', text: 'Olundar is stable. Expand roads and towers toward the portal while training a balanced army.' });
   }
 
@@ -1322,8 +1322,10 @@ export function getWarCouncil(state) {
 export function getIronRoute(state) {
   const capital = state.buildings.find((b) => b.faction === 'olundar' && b.type === 'city');
   const from = capital || { x: 0, y: 0 };
+  // A foe hidden in the fog must not steer the advice, or the advice gives it away.
+  const seenUnitAt = (x, y) => isVisible(state, x, y) && unitAt(state, x, y);
   const ore = state.map.tiles
-    .filter((tile) => (tile.terrain === 'hills' || tile.terrain === 'ruins') && isRevealed(state, tile.x, tile.y) && !buildingAt(state, tile.x, tile.y) && !unitAt(state, tile.x, tile.y))
+    .filter((tile) => (tile.terrain === 'hills' || tile.terrain === 'ruins') && isRevealed(state, tile.x, tile.y) && !buildingAt(state, tile.x, tile.y) && !seenUnitAt(tile.x, tile.y))
     .sort((a, b) => manhattan(a.x, a.y, from.x, from.y) - manhattan(b.x, b.y, from.x, from.y));
   const ground = (tile) => (tile.terrain === 'ruins' ? 'ruins' : 'hills');
   const supplied = ore.find((tile) => nearSupply(state, tile.x, tile.y));
@@ -1341,7 +1343,7 @@ export function getIronRoute(state) {
         if (reach > 12 || reach < 1) continue;
         const spot = tileAt(state, x, y);
         // A unit on the tile blocks construction, so advise open ground only.
-        if (!isRevealed(state, x, y) || !TERRAIN[spot.terrain].passable || spot.terrain === 'blight' || buildingAt(state, x, y) || unitAt(state, x, y)) continue;
+        if (!isRevealed(state, x, y) || !TERRAIN[spot.terrain].passable || spot.terrain === 'blight' || buildingAt(state, x, y) || seenUnitAt(x, y)) continue;
         if (!nearSupply(state, x, y)) continue;
         const score = reach * 10 + manhattan(x, y, from.x, from.y);
         if (!best || score < best.score) best = { x, y, score, reach, ore: tile };
@@ -4153,7 +4155,10 @@ function removeUnit(state, unitId, felledBy = null) {
   // However Vorgath falls (a strike, a counterblow, an ally's blade), the Crown is broken.
   if (fallen?.type === 'lichBoss' && !state.flags.bossSlain) {
     state.flags.bossSlain = true;
-    addMessage(state, 'Vorgath the Hollow Crown collapses into ash. The Bone Portal can now be destroyed.', 'good');
+    // The Portal flares as its master falls, so the last march always has a place to go.
+    const portal = state.buildings.find((b) => b.type === 'portal' && b.faction === 'dead');
+    if (portal) revealRadius(state, portal.x, portal.y, 1);
+    addMessage(state, `Vorgath the Hollow Crown collapses into ash. The Bone Portal${portal ? ` flares at ${portal.x},${portal.y} and` : ''} can now be destroyed.`, 'good');
   }
 }
 

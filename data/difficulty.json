@@ -49,7 +49,8 @@
       "size": 1,
       "growth": 0.5,
       "cap": 3
-    }
+    },
+    "host": 9
   },
   "standard": {
     "id": "standard",
@@ -94,7 +95,8 @@
       "size": 3,
       "growth": 0.5,
       "cap": 7
-    }
+    },
+    "host": 12
   },
   "legion": {
     "id": "legion",
@@ -144,7 +146,8 @@
       "size": 3,
       "growth": 0.5,
       "cap": 8
-    }
+    },
+    "host": 13
   },
   "hollowCrown": {
     "id": "hollowCrown",
@@ -198,6 +201,7 @@
       "size": 3,
       "growth": 1,
       "cap": 9
-    }
+    },
+    "host": 14
   }
 }

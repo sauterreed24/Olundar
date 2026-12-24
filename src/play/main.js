@@ -9,6 +9,7 @@ import {
   edictCommand,
   executePlayerCommand,
   fieldOrderCommand,
+  followPlanCommand,
   fortifyCommand,
   getCommandHistory,
   laurelCommand,
@@ -75,7 +76,8 @@ import {
 } from '../rules.js';
 import { ownedLaurels, pendingLaurel } from '../laurels.js';
 import { describeOrder, endTurnWithOrders, movementField, planMarch } from '../orders.js';
-import { captainNote, coachCard, coachStep, escapeHtml, laurelBanner, laurelCard, laurelDraftHtml, titleHtml } from './panels.js';
+import { captainNote, coachCard, coachStep, escapeHtml, laurelBanner, laurelCard, laurelDraftHtml, planCard, titleHtml } from './panels.js';
+import { getWarPlan } from '../plan.js';
 import { fallCause, formatRecordSummary, noteCampaignEnd, parseRecords, recordsFor, recordsStorageKey, victoryCause } from '../records.js';
 import { TRIALS, TRIAL_AUTOSAVE_KEY, TRIAL_SAVE_SLOTS_KEY, activeTrials, isTrialGame, parseTrialIds, trialLabel, trialsFromSearch } from '../trials.js';
 import { createSaveSlot, defaultSaveSlotName, parseSaveSlots, removeSaveSlot, serializeSaveSlots, upsertSaveSlot } from '../saveSlots.js';
@@ -276,7 +278,8 @@ function paint() {
     selectedBuildingId: state.selectedBuildingId,
     buildType,
     showDanger,
-    art: artOverlay()
+    art: artOverlay(),
+    showPlan: !coachHidden
   });
 }
 
@@ -349,7 +352,8 @@ function renderDock() {
   const trialText = trialLabel(state);
   const onField = tab === 'field';
   const coach = onField && !coachHidden && !resumePrompt ? coachStep(state) : null;
-  const strategic = coach ? '' : nextOrder();
+  const plan = onField && !coach && !coachHidden && !resumePrompt ? getWarPlan(state) : null;
+  const strategic = coach ? '' : nextOrder(Boolean(plan));
   dock.innerHTML = `
     <div class="tabs">
       ${tabButton('field', 'Field')}
@@ -365,6 +369,7 @@ function renderDock() {
     ${onField ? `<p class="aim"><b>${escapeHtml(clock.title)}</b> ${escapeHtml(clock.detail)}</p>` : ''}
     ${onField && strategic ? `<p class="note order">${escapeHtml(strategic)}</p>` : ''}
     ${coach ? coachCard(coach, Boolean(state.selectedUnitId || state.selectedBuildingId)) : ''}
+    ${plan ? planCard(plan, { brief: Boolean(state.selectedUnitId || state.selectedBuildingId), hideable: true }) : ''}
     ${onField ? fieldTab() : ''}
     ${tab === 'council' ? councilTab() : ''}
     ${tab === 'diplomacy' ? diplomacyTab() : ''}
@@ -443,8 +448,9 @@ function comingSeat(seat) {
   return `<button type="button" class="${classes}" data-cmd="coming" data-building="${seat.buildingId}" title="${escapeHtml(`${seat.name} ${wait}${place}${taken}${extra}`)}"><span class="seat-soon">in ${seat.turnsLeft}</span><span class="seat-face">${unitPortrait({ type: seat.unitType, faction: 'olundar' })}</span><em>${escapeHtml(short)}</em></button>`;
 }
 
-function nextOrder() {
-  const strategic = getWarCouncil(state).priorities.find((item) => !item.text.startsWith('Issue orders'));
+// With the War Plan on the dock, only what cannot wait stands beside it.
+function nextOrder(planned) {
+  const strategic = getWarCouncil(state).priorities.find((item) => (planned ? item.urgent : !item.text.startsWith('Issue orders')));
   return strategic?.text || '';
 }
 
@@ -1245,6 +1251,7 @@ function councilTab() {
   const recordText = standingRecordText(state.campaign?.scenarioId || 'founding', state.campaign?.difficultyId || 'standard', activeTrials(state));
   return `
     ${crisis.visible ? crisisCard(crisis) : ''}
+    ${planCard(getWarPlan(state))}
     <section class="card">
       <h2>${escapeHtml(council.headline || 'War council')}</h2>
       ${council.priorities.map((item) => `<p>${escapeHtml(item.text)}</p>`).join('')}
@@ -1649,6 +1656,15 @@ function onDockClick(event) {
     renderDock();
     return;
   }
+  if (cmd === 'plan-go') {
+    planGo();
+    return;
+  }
+  if (cmd === 'plan-show') {
+    const plan = getWarPlan(state);
+    showPlace(plan?.step?.kind === 'fight' ? plan.step : plan);
+    return;
+  }
   if (cmd === 'coach-go') {
     coachGo(button.dataset.step);
     return;
@@ -2003,7 +2019,7 @@ function run(command, options = {}) {
   clearArmedStrike();
   const stayId = options.stay ? state.selectedUnitId : null;
   const stayBuilding = options.stay ? state.selectedBuildingId : null;
-  const marching = command.type === 'standingOrder' || command.type === 'armyMarch';
+  const marching = command.type === 'standingOrder' || command.type === 'armyMarch' || command.type === 'followPlan';
   const scouted = command.type === 'move' || marching ? scoutMemory(state) : null;
   const cue = motionCue(command);
   const stood = marching ? standingPlaces() : null;
@@ -2871,6 +2887,23 @@ function openLaurelDraft() {
   modal.hidden = false;
   laurelShownAt = performance.now();
   playAudioCue('glory');
+}
+
+function showPlace(place) {
+  if (!Number.isInteger(place?.x)) return;
+  board.glideTo(place.x, place.y);
+  board.play({ kind: 'mark', x: place.x, y: place.y, duration: 1200 });
+}
+
+// The War Plan's button takes the step it names, then shows where.
+function planGo() {
+  const step = getWarPlan(state)?.step;
+  if (!step) return;
+  const lead = state.units.find((unit) => unit.id === (step.leader || step.unit));
+  const result = run(followPlanCommand(), { stay: true });
+  if (result?.ok === false) return;
+  if (step.kind === 'march') showPlace(lead);
+  else if (Number.isInteger(step.x)) showPlace(step);
 }
 
 function coachGo(stepId) {

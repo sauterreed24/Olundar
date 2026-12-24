@@ -55,6 +55,7 @@ import {
   getIronRoute,
   getWeeklyChallenge,
   isTileSupplied,
+  isRevealed,
   isVisible,
   makeDiplomaticPromise,
   moveUnit,
@@ -88,6 +89,7 @@ import {
 import { dangerZone, movementField, plannedYieldLabel } from '../src/play/board.js';
 import { chooseLaurel, offerLaurel, pendingLaurel } from '../src/laurels.js';
 import { armyMarch, endTurnWithOrders, planMarch, setStandingOrder } from '../src/orders.js';
+import { followWarPlan, getWarPlan, HOME_GUARD, hostGoal } from '../src/plan.js';
 import { createSaveSlot, defaultSaveSlotName, parseSaveSlots, removeSaveSlot, serializeSaveSlots, upsertSaveSlot } from '../src/saveSlots.js';
 import { importSaveSnapshot, importedSlotName } from '../src/saveTransfer.js';
 import { MOD_PACK_TYPE, createModPackArchive, parseModPackArchive } from '../src/mod-packs.js';
@@ -2841,6 +2843,69 @@ check('Independent-review fixes for laurels and standing orders hold', () => {
 
   const playJs = readProjectFile('src/play/main.js');
   assert(/function requestEndTurn\(\) \{\s*if \(state\.status !== 'playing' \|\| !modal\.hidden\) return;/.test(playJs) && playJs.includes('part.inert = !modal.hidden'), 'A dialog must block End Turn and the page behind it.');
+});
+
+check('The War Plan names a goal for every stage of the war', () => {
+  const opening = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'plan-open' });
+  assert(getWarPlan(opening).id === 'realm', 'A new campaign should start by building the realm.');
+
+  const { state, city, at, place } = proving();
+  const works = (type, x, y) => {
+    const work = { ...city, id: `w-${type}-${x}-${y}`, type, name: type, x, y, turnsLeft: 0, queue: [] };
+    state.buildings.push(work);
+    return work;
+  };
+  works('farm', city.x, city.y + 2);
+  works('farm', city.x, city.y + 3);
+  works('archeryYard', city.x + 2, city.y + 2);
+  works('mine', city.x + 3, city.y + 3);
+  assert(getWarPlan(state).id === 'host' && getWarPlan(state).need === hostGoal(state), 'With the realm built, the plan should raise the host.');
+  for (let i = 0; i < hostGoal(state); i += 1) place('legionary', 'olundar', -5 + (i % 6), i < 6 ? -1 : 1);
+  assert(getWarPlan(state).id === 'march', 'A full host should march.');
+  const pit = { ...city, id: 'pit', type: 'bonePit', faction: 'dead', name: 'Bone Pit', x: at.x + 10, y: at.y };
+  state.buildings.push(pit);
+  const plan = getWarPlan(state);
+  assert(plan.x === pit.x && plan.y === pit.y && plan.step.kind === 'march', 'The plan should name the known deadwork and offer the march.');
+  assert(followWarPlan(state).ok, 'The march should go out.');
+  const sent = state.units.filter((unit) => unit.order?.type === 'march').length;
+  const kept = state.units.filter((unit) => unit.order?.type === 'sentry').length;
+  assert(kept === HOME_GUARD && sent === hostGoal(state) - HOME_GUARD, `The guard stays and the rest march: kept ${kept}, sent ${sent}.`);
+
+  // The work at home goes on while the host is on the road.
+  const engineer = addUnit(state, 'engineer', 'olundar', city.x - 1, city.y);
+  Object.assign(state.factions.olundar.resources, { food: 200, wood: 200, stone: 200, iron: 200, gold: 200 });
+  const next = getWarPlan(state);
+  assert(['build', 'walk', 'train', 'explore'].includes(next.step.kind) && /on the road/.test(next.field), `Home must not stall while the host marches: ${JSON.stringify(next.step)}`);
+  assert(state.units.includes(engineer), 'Reading the plan must not change the board.');
+
+  state.buildings.push({ ...pit, id: 'gate', type: 'portal', name: 'Bone Portal', x: at.x + 14, y: at.y });
+  state.flags.bossSlain = true;
+  assert(getWarPlan(state).id === 'portal' && getWarPlan(state).x === at.x + 14, 'With Vorgath dead, only the Portal is left.');
+});
+
+check('The War Plan button always works, changes nothing when read, and keeps the fog', () => {
+  for (const seed of ['plan-a', 'plan-b']) {
+    const state = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed });
+    while (state.status === 'playing' && state.turn < 45) {
+      for (let press = 0; ; press += 1) {
+        assert(press < 14, `Turn ${state.turn}: the button never runs out of things to say.`);
+        const before = serializeState(state);
+        const plan = getWarPlan(state);
+        assert(serializeState(state) === before, 'Reading the plan must not change the campaign.');
+        if (press === 0) {
+          const seen = structuredClone(state);
+          seen.units = seen.units.filter((unit) => unit.faction !== 'dead' || isVisible(state, unit.x, unit.y));
+          seen.buildings = seen.buildings.filter((b) => b.faction !== 'dead' || isRevealed(state, b.x, b.y));
+          assert(JSON.stringify(getWarPlan(seen)) === JSON.stringify(plan), `Turn ${state.turn}: the plan knows something the fog hides.`);
+        }
+        if (!plan?.step || ['wait', 'fight'].includes(plan.step.kind)) break;
+        const result = followWarPlan(state);
+        assert(result.ok, `Turn ${state.turn}: "${plan.step.label}" failed: ${result.reason}`);
+      }
+      endTurnWithOrders(state);
+    }
+    assert(state.buildings.some((b) => b.faction === 'olundar' && b.type === 'archeryYard'), `${seed}: following the plan should raise an Archery Yard.`);
+  }
 });
 
 for (const { name, fn } of checks) {

@@ -8,7 +8,8 @@
 // Every run is deterministic: the same seeds give the same numbers.
 import { writeFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
-import { createGame, endTurn, isVisible } from '../src/rules.js';
+import { createGame, isVisible } from '../src/rules.js';
+import { endTurnWithOrders } from '../src/orders.js';
 import { parseTrialIds } from '../src/trials.js';
 import { BOTS, makeRng } from './bots.mjs';
 
@@ -69,7 +70,7 @@ export function playGame({ bot, difficultyId, seed, scenarioId = SCENARIO, maxTu
     const seen = new Set(state.units.filter((u) => u.faction === 'dead' && isVisible(state, u.x, u.y)).map((u) => u.id));
     const t0 = performance.now();
     const bossBefore = state.units.find((u) => u.type === 'lichBoss');
-    endTurn(state);
+    endTurnWithOrders(state);
     m.endTurnMs.push(performance.now() - t0);
     decisive(state.turnEvents);
     if (bossBefore && !state.units.includes(bossBefore) && !m.bossKiller) m.bossKiller = 'other';
@@ -181,6 +182,12 @@ export function scorecard(rows, diffs = DIFFS) {
   if (get('skilled', std)) out.push({ check: 'Readability: strikes from unseen attackers (skilled, Standard)', value: get('skilled', std).unseenStrikeShare, target: '≤ 0.35', pass: get('skilled', std).unseenStrikeShare <= 0.35, pct: true });
   // 7. Readability of advice: a player who does what the War Council says gets iron.
   if (get('guided', std)) out.push({ check: 'Advice works: guided novice has a mine by turn 30 (Standard)', value: get('guided', std).mineBy30, target: '≥ 0.80', pass: get('guided', std).mineBy30 >= 0.8, pct: true });
+  // And one who keeps pressing the War Plan's button can win a Standard war.
+  if (get('guided', std)) {
+    const g = get('guided', std);
+    out.push({ check: 'Advice wins wars: guided novice win rate (Standard)', value: g.winRate, target: '≥ 0.25', pass: g.winRate >= 0.25, pct: true });
+    out.push({ check: 'Advice is safe: guided novice loss rate (Standard)', value: g.lossRate, target: '≤ 0.20', pass: g.lossRate <= 0.2, pct: true });
+  }
   // 8. Responsiveness: End Turn compute in Node (proxy for phone hitch).
   const maxMs = Math.max(...Object.values(rows).map((r) => r.endTurnMaxMs));
   out.push({ check: 'Responsiveness: worst End Turn compute (ms, Node)', value: maxMs, target: '≤ 60', pass: maxMs <= 60 });

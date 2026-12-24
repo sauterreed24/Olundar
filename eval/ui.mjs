@@ -417,6 +417,33 @@ await step('Felling a march captain opens the laurel draft, and a war art can be
   await page.click('[data-tab="field"]');
 });
 
+await step('The War Plan names a target and its button sends the host', async () => {
+  await openScene(async () => {
+    const rules = await import('./src/rules.js');
+    const { MAP_WIDTH, MAP_HEIGHT } = await import('./src/content.js');
+    const state = rules.createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'ui-plan' });
+    const city = state.buildings.find((b) => b.type === 'city' && b.faction === 'olundar');
+    state.units = [];
+    state.buildings = [city];
+    state.turn = 20;
+    for (const tile of state.map.tiles) Object.assign(tile, { terrain: 'plains', road: false, blight: 0 });
+    state.revealed = state.revealed.map(() => true);
+    for (let i = 0; i < 14; i += 1) rules.addUnit(state, 'legionary', 'olundar', city.x + 1 + (i % 5), city.y - 1 + Math.floor(i / 5));
+    state.buildings.push({ ...city, id: 'pit', type: 'bonePit', faction: 'dead', name: 'Bone Pit', x: city.x + 16, y: city.y, queue: [] });
+    rules.updateVisibility(state);
+    return { data: rules.serializeState(state), city: { x: city.x, y: city.y }, map: { w: MAP_WIDTH, h: MAP_HEIGHT } };
+  });
+  await page.keyboard.press('Escape');
+  await page.click('[data-tab="council"]');
+  assert(/March on the Bone Pit/.test(await page.$eval('#plan', (el) => el.innerText)), 'The Council should open with the war plan.');
+  await page.click('#plan [data-cmd="plan-go"]');
+  await page.waitForTimeout(500);
+  assert(/companies march for/.test(await page.$eval('#toast', (el) => el.textContent)), 'The button should send the host.');
+  assert(/on the road/.test(await page.$eval('#plan', (el) => el.innerText)), 'The plan should say the host is on the road.');
+  await page.click('[data-tab="field"]');
+  assert(await page.$('#plan'), 'The field dock should carry the plan too.');
+});
+
 await step('No page errors', async () => {
   assert(!errors.length, errors.join(' | '));
 });
