@@ -23,6 +23,7 @@ The deployment workflow runs `npm run quality:check` before publishing, then upl
 - **The March of the Hollow Crown:** the Deadwalkers gather menace and periodically dispatch escalating, telegraphed marches directed at Olundar Prime, conscripting their eastern horde and reinforcing from the nearest deadwork so ignoring the war is fatal and harder difficulties bite sooner.
 - **Barrow raids:** small bands of grave-dead claw out of old barrows a few tiles from Olundar Prime in the opening turns (turn 6 on Standard). Each raid is announced a turn ahead, and its barrow is marked on the map, so the first fights come long before the main march.
 - **Every company can take one step:** a unit can always move one tile onto passable ground by spending its whole move. Before, blight (3 movement for the living) and marsh (3) were closed to every 2-move unit, so infantry, archers, and onagers could never reach the portal.
+- **War plan:** once the opening is done, a card in the dock and the Council names one goal, from building the realm to breaking the Bone Portal. It shows how far along you are, rings the target on the board, and has a button that takes the next step. You still do the fighting.
 - **The Last March:** killing Vorgath opens the Bone Portal to attack, but it also sets the horde loose. The surviving dead turn on Olundar Prime, and the Portal pours out more on a steady beat until you break it. The war clock counts both. No new deadwork rises, and grave-blight withers wherever none still feeds it.
 - **Home fights back:** Olundar Prime and every finished watchtower shoot the nearest dead each night. Select one, or place a tower, to see the ground it covers.
 - **A reason to leave a guard:** after the early raids, barrows keep opening near home, and larger armies wake larger bands.
@@ -98,6 +99,7 @@ The campaign opens on a square tactical board. Terrain is drawn once and reused,
 - When a laurel waits, choose it from the draft, or decide later from the dock or the Council.
 - Press `N` for the next ready unit. Press `E` to end the turn. If anyone is still ready, press `E` again to confirm, or press `Shift + E` to end it at once.
 - Drag the map to look around. Arrow keys pan. `Ctrl/Cmd+Z` undoes the last order.
+- The **War plan** button carries out the step it names: a building, a recruit, or the whole army's march. `Undo` takes it back, and **Hide tips** puts the card away.
 - Use the dock tabs for the war council, diplomacy, and the message log.
 
 - Click an Olundaran unit, then click a tile to move.
@@ -157,6 +159,7 @@ olundar_game/
     map.js           # deterministic world generation and topology helpers
     laurels.js       # campaign boons: offers, drafts, and ownership
     orders.js        # standing orders: marches, army marches, exploring, sentries
+    plan.js          # the War Plan: what stage the war is in, and its next step
     rules.js         # game state, fog, movement, combat, economy, AI, diplomacy
     render.js        # canvas terrain, sprites, fog, minimap, UI descriptions
     main.js          # browser UI/event loop

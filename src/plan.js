@@ -6,11 +6,13 @@
 // own, so the plan always fits the board however the player got there.
 import { BUILDING_TYPES, DIFFICULTY_PRESETS, TERRAIN, UNIT_TYPES } from './content.js';
 import { manhattan, neighbors4 } from './map.js';
-import { armyMarch, exploreGoal, knownGround, planMarch, setStandingOrder, threatReach, visibleFoes } from './orders.js';
+import { armyMarch, exploreGoal, knownGround, marchStride, planMarch, setStandingOrder, visibleFoes, wouldHalt } from './orders.js';
 import {
   canAfford,
   canBuildOn,
+  factionBooks,
   getIronRoute,
+  isEnemy,
   isRevealed,
   isTileSupplied,
   isVisible,
@@ -24,6 +26,7 @@ const FIT = 0.6; // a company under this share of its health is not counted
 const HOME_REACH = 7;
 const STRIKE_REACH = 4;
 const RELIEF = 4; // companies that set out together to join a host already afield
+const HUNGER = 8; // turns of food left at which farms come before companies
 const MIN_HOST = 5; // a host on the road with fewer fit companies should turn back
 
 const BUILD_ORDER = [
@@ -53,19 +56,21 @@ export function getWarPlan(state) {
   const need = hostGoal(state);
   const target = warTarget(state, capital);
   const home = homeStep(state, capital, fighters);
+  const raid = foesInValley(state, capital);
+  const orders = (march) => stepsToTake(march, home, raid);
 
   const campaigning = afield.length >= MIN_HOST - 1;
   if (!campaigning && fit.length < need && !state.flags.bossSlain) {
     const realm = REALM.reduce((sum, [type, n]) => sum + Math.min(n, count(state, type)), 0);
     const total = REALM.reduce((sum, [, n]) => sum + n, 0);
     if (realm < total) {
-      return { id: 'realm', title: 'Build the realm', why: 'Farms feed the legions, an Archery Yard arms them, and a mine pays for steel.', have: realm, need: total, of: 'works', step: home };
+      return { id: 'realm', title: 'Build the realm', why: 'Farms feed the legions, an Archery Yard arms them, and a mine pays for steel.', have: realm, need: total, of: 'works', ...orders(null) };
     }
-    return { id: 'host', title: 'Raise the host', why: `${need} fit companies can carry the war east and still leave ${HOME_GUARD} at home.`, have: fit.length, need, of: 'fit companies', step: home };
+    return { id: 'host', title: 'Raise the host', why: `${need} fit companies can carry the war east and still leave ${HOME_GUARD} at home.`, have: fit.length, need, of: 'fit companies', ...orders(null) };
   }
   if (campaigning && afield.length < MIN_HOST && fit.length < need && !state.flags.bossSlain) {
-    const step = marchStep(state, capital, fighters, { x: capital.x, y: capital.y, name: 'home', reach: 3 }, 'Call the host home');
-    return { id: 'regroup', title: 'Regroup at home', why: 'Too few fit companies are left afield. Rest them near the walls and refill the ranks.', have: fit.length, need, of: 'fit companies', ...orders(step, home) };
+    const step = marchStep(state, capital, fighters, { x: capital.x, y: capital.y, name: 'home', reach: 3, home: true }, 'Call the host home');
+    return { id: 'regroup', title: 'Regroup at home', why: 'Too few fit companies are left afield. Rest them near the walls and refill the ranks.', have: fit.length, need, of: 'fit companies', ...orders(step) };
   }
   const stage = state.flags.bossSlain
     ? { id: 'portal', title: 'Break the Bone Portal', why: 'It pours out dead until it falls. Onagers hit it hardest.' }
@@ -73,15 +78,17 @@ export function getWarPlan(state) {
       ? { id: 'vorgath', title: 'Fell Vorgath', why: 'The Portal cannot fall while he stands. Bring archers and strike him from several sides.' }
       : { id: 'march', title: target ? `March on ${target.name}` : 'Find the enemy', why: target ? 'Every deadwork you raze thins the marches and opens the road to Vorgath.' : 'The marches come from beyond the fog. Find where.' };
   const step = marchStep(state, capital, fighters, target, target ? 'March the host' : 'Send the host out');
-  return { ...stage, have: afield.length, need: Math.max(MIN_HOST, need - HOME_GUARD), of: 'companies afield', x: target?.x, y: target?.y, ...orders(step, home) };
+  return { ...stage, have: afield.length, need: Math.max(MIN_HOST, need - HOME_GUARD), of: 'companies afield', x: target?.x, y: target?.y, ...orders(step) };
 }
 
-// The march comes first, then the work at home, which never stops for a campaign. `field`
-// tells how the host fares while the button is busy with something else.
-function orders(march, home) {
-  if (march?.kind === 'march') return { step: march };
-  if (home.kind !== 'wait') return { step: home, field: march?.text };
-  return { step: march || home };
+// The march comes first, then the work at home, which never stops for a campaign. `alarm`
+// warns of foes near the capital, and `field` tells how the host fares while the button is
+// busy with something else.
+function stepsToTake(march, home, raid) {
+  const alarm = raid.length ? { kind: 'fight', text: `${raid.length === 1 ? 'A foe is' : `${raid.length} foes are`} in the valley. Strike before you end the turn.`, x: raid[0].x, y: raid[0].y } : null;
+  if (march?.kind === 'march') return { step: march, alarm: alarm?.text };
+  if (home.kind !== 'wait') return { step: home, alarm: alarm?.text, field: march?.text };
+  return alarm ? { step: alarm, field: march?.text } : { step: march || home };
 }
 
 // The nearest deadwork Olundar knows of. The Portal stands for Vorgath, who keeps to it.
@@ -99,11 +106,11 @@ function warTarget(state, capital) {
 }
 
 // Companies already standing sentry near home keep the post, or each new march would leave
-// three more behind.
+// three more behind. A company on an errand of the player's own is never taken for guard.
 export function homeGuard(state, capital, fighters) {
   const posted = (unit) => unit.order?.type === 'sentry' && manhattan(unit.x, unit.y, capital.x, capital.y) <= HOME_REACH;
   return fighters
-    .filter((unit) => !UNIT_TYPES[unit.type].tags.includes('siege'))
+    .filter((unit) => !UNIT_TYPES[unit.type].tags.includes('siege') && (!unit.order || unit.order.type === 'sentry'))
     .sort((a, b) => Number(posted(b)) - Number(posted(a)) || manhattan(a.x, a.y, capital.x, capital.y) - manhattan(b.x, b.y, capital.x, capital.y) || (a.id < b.id ? -1 : 1))
     .slice(0, HOME_GUARD);
 }
@@ -118,40 +125,60 @@ function marchStep(state, capital, fighters, target, label) {
   const host = fighters.filter((unit) => !guard.includes(unit) && isFit(unit));
   const there = host.filter((unit) => gap(unit) <= reach + 1);
   const abroad = host.filter((unit) => !isHome(unit));
-  // New companies leave together, and only from a quiet valley: a lone recruit on the
-  // road is a gift to the dead.
-  const waiting = host.filter((unit) => isHome(unit) && idle(unit));
-  const besieged = deadInValley(state, capital).length > 0;
-  const group = abroad.length >= MIN_HOST - 1 ? RELIEF : hostGoal(state) - HOME_GUARD;
-  const relief = !besieged && waiting.length >= Math.min(group, host.length) ? waiting : [];
-  // A company within a foe's reach has a fight on its hands, and the army march skips it.
+  // A company with a foe close by has a fight on its hands, and dawn would halt its march.
   const foes = fighters.length ? visibleFoes(state, fighters[0]) : [];
-  const held = (unit) => foes.some((foe) => manhattan(foe.x, foe.y, unit.x, unit.y) <= threatReach(foe));
+  const held = (unit) => wouldHalt(state, unit, foes);
+  // New companies leave together, and only from a quiet valley: a lone recruit on the road
+  // is a gift to the dead. Whoever the player has sent elsewhere is not waited for.
+  const recruits = target?.home ? [] : host.filter((unit) => isHome(unit) && !unit.order);
+  const waiting = recruits.filter(idle);
+  const besieged = foesInValley(state, capital).length > 0;
+  const group = abroad.length >= MIN_HOST - 1 ? RELIEF : hostGoal(state) - HOME_GUARD;
+  const party = Math.max(RELIEF, Math.min(group, recruits.length));
+  const relief = !besieged && waiting.length >= party ? waiting : [];
   // The van waits for the main body, so the host arrives as one.
   const depth = abroad.map(gap).sort((a, b) => a - b);
   const body = depth.length ? depth[Math.floor(depth.length / 2)] : 0;
-  const moving = abroad.filter((unit) => idle(unit) && gap(unit) > reach + 1 && gap(unit) >= body - 4);
-  const ready = [...moving, ...relief.filter((unit) => gap(unit) > reach + 1)].filter((unit) => !held(unit));
-  const camp = ready.length ? campGround(state, [...ready].sort((a, b) => gap(a) - gap(b))[0], goal, reach) : null;
+  const moving = abroad.filter((unit) => idle(unit) && gap(unit) >= body - 4);
+  const ready = [...moving, ...relief].filter((unit) => gap(unit) > reach + 1 && !held(unit)).sort((a, b) => gap(a) - gap(b));
+  const camp = ready.length ? campGround(state, ready[0], goal, reach) : null;
   // Whoever already stands at the camp has nowhere nearer to go.
   const free = camp ? ready.filter((unit) => manhattan(unit.x, unit.y, camp.x, camp.y) > 2) : [];
   if (!free.length) {
-    if (there.length >= 3 && target) return { kind: 'fight', text: `${there.length} companies stand before ${target.name}. Strike.`, x: goal.x, y: goal.y };
-    const busy = host.filter(held).length;
-    if (busy) return { kind: 'wait', text: `${busy} ${busy === 1 ? 'company has' : 'companies have'} the dead close by. Fight them off, then march on.` };
-    const going = host.filter((unit) => unit.order?.type === 'march').length;
-    return going ? { kind: 'wait', text: `${going} ${going === 1 ? 'company is' : 'companies are'} on the road. End the turn to march on.` } : null;
+    if (target?.home && there.length) return { kind: 'wait', text: `${companies(there.length, 'is', 'are')} home. Rest them until the ranks are full.` };
+    if (there.length >= 3 && target) return { kind: 'fight', text: `${companies(there.length, 'stands', 'stand')} before ${target.name}. Strike.`, x: goal.x, y: goal.y };
+    const busy = abroad.filter(held).length;
+    if (busy) return { kind: 'wait', text: `${companies(busy, 'has', 'have')} foes close by. Fight them off, then march on.` };
+    const going = host.filter((unit) => unit.order?.type === 'march' && manhattan(unit.order.x, unit.order.y, goal.x, goal.y) <= reach + 8).length;
+    if (going) return { kind: 'wait', text: `${companies(going, 'is', 'are')} on the road. End the turn to march on.` };
+    if (recruits.length) return { kind: 'wait', text: `${waiting.length} of ${party} companies are ready. They set out together${besieged ? ' once the valley is clear' : ''}.` };
+    return null;
   }
+  const post = guard.filter((unit) => idle(unit) && !held(unit));
+  const back = post.filter((unit) => !isHome(unit)).length;
+  const stay = guard.filter(isHome).length;
+  const hurt = fighters.filter((unit) => !guard.includes(unit) && !isFit(unit) && idle(unit) && !isHome(unit) && !held(unit));
+  const also = [stay && `${stay} ${stay === 1 ? 'stays' : 'stay'} on guard`, back && `${back} turn${back === 1 ? 's' : ''} back to guard the walls`, hurt.length && `${hurt.length} wounded walk${hurt.length === 1 ? 's' : ''} home`].filter(Boolean);
   return {
     kind: 'march',
     label,
-    text: `${free.length} ${free.length === 1 ? 'company is' : 'companies are'} free to march. ${guard.length} stay behind on sentry.`,
+    text: `${companies(free.length, 'is', 'are')} free to march.${also.length ? ` ${also.join(', ')}.` : ''}`,
     x: camp.x,
     y: camp.y,
-    leader: [...free].sort((a, b) => gap(a) - gap(b))[0].id,
+    leader: free[0].id,
     host: free.map((unit) => unit.id),
-    guard: guard.map((unit) => unit.id)
+    guard: post.map((unit) => unit.id),
+    wounded: hurt.map((unit) => unit.id)
   };
+}
+
+function companies(n, one, many) {
+  return n === 1 ? `1 company ${one}` : `${n} companies ${many}`;
+}
+
+function aWork(type) {
+  const { name } = BUILDING_TYPES[type];
+  return `${/^[AEIOU]/.test(name) ? 'an' : 'a'} ${name}`;
 }
 
 // Open, known ground just short of the target, on the host's side of it.
@@ -203,46 +230,73 @@ function farthestKnown(state, capital) {
   return best;
 }
 
-function deadInValley(state, capital) {
+function foesInValley(state, capital) {
   const gap = (unit) => manhattan(unit.x, unit.y, capital.x, capital.y);
-  return state.units.filter((unit) => unit.faction === 'dead' && isVisible(state, unit.x, unit.y) && gap(unit) <= HOME_REACH + 1).sort((a, b) => gap(a) - gap(b));
+  return state.units.filter((unit) => isEnemy(state, 'olundar', unit.faction) && isVisible(state, unit.x, unit.y) && gap(unit) <= HOME_REACH + 1).sort((a, b) => gap(a) - gap(b));
+}
+
+// Turns until the granary is empty, or Infinity while it holds.
+function turnsOfFood(state) {
+  const { income, upkeep } = factionBooks(state);
+  const net = (income.food || 0) - (upkeep.food || 0);
+  return net >= 0 ? Infinity : Math.floor(state.factions.olundar.resources.food / -net);
 }
 
 // What to do at home now: put the engineer to work, then fill the halls.
 function homeStep(state, capital, fighters) {
   const lost = !state.buildings.some((b) => b.type === 'portal' && isRevealed(state, b.x, b.y));
-  const rider = lost && state.units.find((unit) => ours(unit) && unit.type === 'scout' && idle(unit));
-  if (rider && !exploreGoal(state, rider)?.done) return { kind: 'explore', label: 'Send the scout', text: 'Nobody has seen the Bone Portal yet. The scout can ride out and look on its own.', unit: rider.id, x: rider.x, y: rider.y };
+  const rider = lost && state.units.find((unit) => ours(unit) && unit.type === 'scout' && idle(unit) && !wouldHalt(state, unit));
+  const ride = rider && exploreGoal(state, rider);
+  if (ride && !ride.done) return { kind: 'explore', label: 'Send the scout', text: 'Nobody has seen the Bone Portal yet. The scout can ride out and look on its own.', unit: rider.id, x: rider.x, y: rider.y };
   const resources = state.factions.olundar.resources;
   const engineers = state.units.filter((unit) => ours(unit) && unit.type === 'engineer');
-  const next = nextWork(state, capital, engineers);
-  if (next?.x !== undefined && canAfford(resources, BUILDING_TYPES[next.type].cost)) {
-    const hand = engineers.filter(idle).sort((a, b) => manhattan(a.x, a.y, next.x, next.y) - manhattan(b.x, b.y, next.x, next.y))[0];
-    if (hand) {
-      const name = BUILDING_TYPES[next.type].name;
-      const near = manhattan(hand.x, hand.y, next.x, next.y) === 1;
-      const spot = near ? null : besideSite(state, hand, next);
-      if (near && canBuildOn(state, next.type, next.x, next.y).ok) return { kind: 'build', label: `Build ${name}`, text: `The engineer stands ready to raise a ${name} at ${next.x},${next.y}.`, unit: hand.id, type: next.type, x: next.x, y: next.y };
-      if (spot) return { kind: 'walk', label: 'Send the engineer', text: `Raise a ${name} at ${next.x},${next.y}. The engineer is ${manhattan(hand.x, hand.y, next.x, next.y)} tiles away.`, unit: hand.id, type: next.type, x: next.x, y: next.y, toX: spot.x, toY: spot.y };
+  const larder = turnsOfFood(state);
+  const hungry = larder < HUNGER;
+  const hands = engineers.filter((unit) => idle(unit));
+  let saving = null;
+  let tries = 0;
+  for (const work of wantedWorks(state, capital, engineers, hungry)) {
+    if (!canAfford(resources, BUILDING_TYPES[work.type].cost) || !hands.length) {
+      saving = work;
+      break;
     }
+    const step = workStep(state, hands, work);
+    if (step) return step;
+    // Nobody can reach that site safely this turn, so look at the next work instead.
+    tries += 1;
+    if (tries >= 4) break;
   }
-  const reserve = next ? BUILDING_TYPES[next.type].cost : {};
-  const spare = (cost) => Object.entries(cost).every(([key, amount]) => (resources[key] || 0) - (next?.x !== undefined ? reserve[key] || 0 : 0) >= amount);
+  const cost = saving ? BUILDING_TYPES[saving.type].cost : {};
+  const spare = (price) => Object.entries(price).every(([key, amount]) => (resources[key] || 0) - (cost[key] || 0) >= amount);
   const halls = state.buildings.filter((b) => ours(b) && b.turnsLeft <= 0 && (b.queue?.length || 0) < 2).sort((a, b) => (a.queue?.length || 0) - (b.queue?.length || 0));
-  const wants = trainingWants(state, fighters, engineers, lost);
-  for (const type of wants) {
+  for (const type of trainingWants(state, fighters, engineers, lost)) {
+    if (hungry && type !== 'engineer') continue;
     const hall = halls.find((b) => BUILDING_TYPES[b.type].trains?.includes(type));
     if (hall && spare(UNIT_TYPES[type].cost)) {
       return { kind: 'train', label: `Train ${UNIT_TYPES[type].name}`, text: hall.queue?.length ? `${hall.name} can take one more.` : `${hall.name} stands idle.`, building: hall.id, type, x: hall.x, y: hall.y };
     }
   }
-  const near = deadInValley(state, capital);
-  if (near.length) return { kind: 'fight', text: `${near.length} of the dead ${near.length === 1 ? 'is' : 'are'} in the valley. Strike before you end the turn.`, x: near[0].x, y: near[0].y };
-  if (next && !canAfford(resources, BUILDING_TYPES[next.type].cost)) {
-    const short = Object.entries(reserve).filter(([key, amount]) => (resources[key] || 0) < amount).map(([key, amount]) => `${Math.ceil(amount - (resources[key] || 0))} ${key}`);
-    return { kind: 'wait', text: `Saving for a ${BUILDING_TYPES[next.type].name}: ${short.join(' and ')} short.` };
+  if (hungry) return { kind: 'wait', text: `${larder < 1 ? 'The granary is empty' : `Food runs out in ${larder} turn${larder === 1 ? '' : 's'}`}. Raise farms before you train more companies.` };
+  const short = Object.entries(cost).filter(([key, amount]) => (resources[key] || 0) < amount).map(([key, amount]) => `${Math.ceil(amount - (resources[key] || 0))} ${key}`);
+  if (short.length) return { kind: 'wait', text: `Saving for ${aWork(saving.type)}: ${short.join(' and ')} short.` };
+  return { kind: 'wait', text: `${hands.length ? 'There is no safe work for the engineers this turn' : 'The works and halls are busy'}. End the turn when your companies are placed.` };
+}
+
+function workStep(state, hands, work) {
+  const gap = (unit) => manhattan(unit.x, unit.y, work.x, work.y);
+  const { name } = BUILDING_TYPES[work.type];
+  const where = `${work.x},${work.y}`;
+  for (const hand of [...hands].sort((a, b) => gap(a) - gap(b))) {
+    if (gap(hand) === 1) {
+      if (canBuildOn(state, work.type, work.x, work.y).ok) return { kind: 'build', label: `Build ${name}`, text: `The engineer stands ready to raise ${aWork(work.type)} at ${where}.`, unit: hand.id, type: work.type, x: work.x, y: work.y };
+      continue;
+    }
+    if (wouldHalt(state, hand)) continue;
+    const spot = besideSite(state, hand, work);
+    if (!spot || !marchStride(state, hand, spot)) continue;
+    return { kind: 'walk', label: 'Send the engineer', text: `Raise ${aWork(work.type)} at ${where}. The engineer is ${gap(hand)} tiles away.`, unit: hand.id, type: work.type, x: work.x, y: work.y, toX: spot.x, toY: spot.y };
   }
-  return { kind: 'wait', text: 'The works and halls are busy. End the turn when your companies are placed.' };
+  return null;
 }
 
 function trainingWants(state, fighters, engineers, lost) {
@@ -261,19 +315,24 @@ function trainingWants(state, fighters, engineers, lost) {
   return [...wants, ...foot, ...(total('archer') < ranks * 0.5 ? ['archer'] : [])];
 }
 
-function nextWork(state, capital, engineers) {
+// The works worth raising now, most needed first.
+function* wantedWorks(state, capital, engineers, hungry) {
   // A site an engineer is already walking to counts as taken care of, unless a free one
   // stands closer.
   const walking = engineers.filter((unit) => unit.order?.type === 'march');
   const gap = (unit, site) => manhattan(unit.x, unit.y, site.x, site.y);
   const nearestFree = (site) => Math.min(Infinity, ...engineers.filter(idle).map((unit) => gap(unit, site)));
   const served = (site) => walking.some((unit) => manhattan(unit.order.x, unit.order.y, site.x, site.y) === 1 && gap(unit, site) <= nearestFree(site));
+  if (hungry) {
+    const field = homeSite(state, capital, engineers, 'farm');
+    if (field && !served(field)) yield { type: 'farm', ...field };
+  }
   // Stores that pile up win nothing. Turn them into halls that raise companies side by side.
   const stores = state.factions.olundar.resources;
   if (stores.food >= 160 && stores.wood >= 90 && count(state, 'mine')) {
     const hall = ['barracks', 'archeryYard'].sort((a, b) => count(state, a) - count(state, b))[0];
     const site = count(state, hall) < 4 ? homeSite(state, capital, engineers, hall) : null;
-    if (site && !served(site)) return { type: hall, ...site };
+    if (site && !served(site)) yield { type: hall, ...site };
   }
   for (const [type, n] of BUILD_ORDER) {
     if (count(state, type) >= n) continue;
@@ -283,12 +342,12 @@ function nextWork(state, capital, engineers) {
       // One outpost at a time: wait for its supply before pushing another.
       if (route.kind === 'outpost' && state.buildings.some((b) => ours(b) && b.type === 'outpost' && b.turnsLeft > 0)) continue;
       if (served(route)) continue;
-      return { type: route.kind, x: route.x, y: route.y };
+      yield { type: route.kind, x: route.x, y: route.y };
+      continue;
     }
     const site = homeSite(state, capital, engineers, type);
-    if (site && !served(site)) return { type, ...site };
+    if (site && !served(site)) yield { type, ...site };
   }
-  return null;
 }
 
 function homeSite(state, capital, engineers, type) {
@@ -323,14 +382,6 @@ function guardPost(state, unit) {
   return campGround(state, unit, capital, 2);
 }
 
-// The badly hurt walk back to the walls while the rest press on.
-function sendWoundedHome(state) {
-  for (const unit of state.units.filter((item) => isFighter(item) && !isFit(item) && idle(item))) {
-    const post = guardPost(state, unit);
-    if (post) setStandingOrder(state, unit.id, { type: 'march', x: post.x, y: post.y });
-  }
-}
-
 // Carry out the plan's next step. The board, the bots, and the checks all come through here.
 export function followWarPlan(state) {
   const step = getWarPlan(state)?.step;
@@ -340,14 +391,17 @@ export function followWarPlan(state) {
   if (step.kind === 'explore') return setStandingOrder(state, step.unit, { type: 'explore' });
   if (step.kind === 'train') return startTraining(state, step.building, step.type);
   if (step.kind === 'march') {
-    sendWoundedHome(state);
-    for (const id of step.guard) {
+    // The host goes first: if it cannot, nothing else may have changed.
+    const result = armyMarch(state, step.leader, step.x, step.y, step.host);
+    if (!result.ok) return result;
+    for (const id of [...step.guard, ...step.wounded]) {
       const unit = state.units.find((item) => item.id === id);
-      if (!unit || unit.order?.type === 'sentry') continue;
+      if (!unit || !idle(unit)) continue;
       const post = guardPost(state, unit);
-      setStandingOrder(state, id, post ? { type: 'march', x: post.x, y: post.y } : { type: 'sentry' });
+      if (post) setStandingOrder(state, id, { type: 'march', x: post.x, y: post.y });
+      else if (step.guard.includes(id)) setStandingOrder(state, id, { type: 'sentry' });
     }
-    return armyMarch(state, step.leader, step.x, step.y, step.host);
+    return result;
   }
   return { ok: false, reason: step.text };
 }

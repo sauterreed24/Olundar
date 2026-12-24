@@ -1346,6 +1346,7 @@ button.primary, button.armed {
 .card.plan .plan-count { display: flex; align-items: center; gap: 0.5rem; margin: 0.35rem 0; font-size: 0.82rem; }
 .plan-bar { flex: 1; height: 0.4rem; border: 1px solid #a56b28; border-radius: 0.2rem; overflow: hidden; }
 .plan-bar i { display: block; height: 100%; background: #a56b28; }
+.card.plan .bad { margin: 0 0 0.35rem; color: var(--danger); font-weight: 600; }
 .card.plan .plan-step { font-weight: 600; margin: 0 0 0.45rem; }
 .card.plan .plan-why { margin: 0.55rem 0 0; }
 .card.plan button small { font-weight: 400; opacity: 0.85; }

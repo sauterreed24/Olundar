@@ -2899,13 +2899,81 @@ check('The War Plan button always works, changes nothing when read, and keeps th
           assert(JSON.stringify(getWarPlan(seen)) === JSON.stringify(plan), `Turn ${state.turn}: the plan knows something the fog hides.`);
         }
         if (!plan?.step || ['wait', 'fight'].includes(plan.step.kind)) break;
+        const mover = state.units.find((unit) => unit.id === plan.step.unit);
+        const from = mover && `${mover.x},${mover.y}`;
         const result = followWarPlan(state);
         assert(result.ok, `Turn ${state.turn}: "${plan.step.label}" failed: ${result.reason}`);
+        if (['walk', 'explore'].includes(plan.step.kind)) assert(from !== `${mover.x},${mover.y}`, `Turn ${state.turn}: "${plan.step.label}" sent nobody anywhere.`);
       }
       endTurnWithOrders(state);
     }
     assert(state.buildings.some((b) => b.faction === 'olundar' && b.type === 'archeryYard'), `${seed}: following the plan should raise an Archery Yard.`);
   }
+});
+
+check('The War Plan respects the player: guards, errands, wounded, and an honest word', () => {
+  const scene = (homeCount, awayCount) => {
+    const made = proving();
+    const { state, city, at } = made;
+    ['farm', 'farm', 'archeryYard', 'mine'].forEach((type, i) => state.buildings.push({ ...city, id: `w${i}`, type, name: type, x: city.x - 3, y: city.y - 2 + i, turnsLeft: 0, queue: [] }));
+    state.buildings.push({ ...city, id: 'pit', type: 'bonePit', faction: 'dead', name: 'Bone Pit', x: at.x + 18, y: at.y, queue: [] });
+    Object.assign(state.factions.olundar.resources, { food: 500, wood: 0, gold: 0, iron: 0, stone: 0 });
+    made.home = Array.from({ length: homeCount }, (_, i) => addUnit(state, 'legionary', 'olundar', city.x + 1 + (i % 4), city.y - 2 + Math.floor(i / 4)));
+    made.away = Array.from({ length: awayCount }, (_, i) => addUnit(state, 'legionary', 'olundar', at.x + 5 + (i % 3), at.y - 2 + Math.floor(i / 3)));
+    return made;
+  };
+
+  // A guard with a foe in reach keeps its strike, and the card raises the alarm.
+  const raid = scene(3, 9);
+  const thrall = addUnit(raid.state, 'boneThrall', 'dead', raid.home[0].x, raid.home[0].y - 1);
+  const alarmed = getWarPlan(raid.state);
+  assert(alarmed.step.kind === 'march' && /in the valley/.test(alarmed.alarm), 'A foe at home should raise the alarm beside the march.');
+  assert(followWarPlan(raid.state).ok, 'The host abroad should still march.');
+  assert(attackUnit(raid.state, raid.home[0].id, thrall.id).ok, 'The plan must not spend a guard that has a foe to strike.');
+  assert(/set out|valley/.test(getWarPlan(raid.state).step.text), 'Then the plan should point at the valley.');
+
+  // A living neighbour at war is a raid too.
+  const war = scene(12, 0);
+  war.state.factions.dawn.atWar.olundar = true;
+  const dawn = addUnit(war.state, 'legionary', 'dawn', war.city.x - 1, war.city.y - 1);
+  assert(dawn.faction === 'dawn' && getWarPlan(war.state).step.kind === 'fight', 'The host must not leave while a rival is in the valley.');
+
+  // The player's own errand stands, and one absent company does not hold up the rest.
+  const errand = scene(13, 0);
+  setStandingOrder(errand.state, errand.home[0].id, { type: 'march', x: errand.city.x, y: errand.city.y + 9 });
+  assert(getWarPlan(errand.state).step.kind === 'march', 'The rest of the host should be free to go.');
+  followWarPlan(errand.state);
+  assert(errand.home[0].order?.type === 'march' && errand.home[0].order.y === errand.city.y + 9, "The player's own march must stand.");
+
+  // Part of the host has acted: say who is waited for.
+  const late = scene(12, 0);
+  late.home.slice(4).forEach((unit) => { unit.hasActed = true; });
+  assert(/of 9 companies are ready/.test(JSON.stringify(getWarPlan(late.state))), 'The plan should say the host waits to set out together.');
+
+  // After Vorgath, nobody walks to the Portal alone.
+  const last = scene(4, 0);
+  last.state.flags.bossSlain = true;
+  last.state.buildings.push({ ...last.city, id: 'gate', type: 'portal', faction: 'dead', name: 'Bone Portal', x: last.at.x + 20, y: last.at.y, queue: [] });
+  assert(getWarPlan(last.state).step.kind !== 'march', 'A lone company must not be sent at the Portal.');
+
+  // Everyone afield: the text says who turns back, and the wounded are named.
+  const out = scene(0, 13);
+  out.away[12].hp = 2;
+  const text = getWarPlan(out.state).step.text;
+  assert(/3 turn back to guard the walls/.test(text) && /1 wounded walks home/.test(text), `The step should say who goes home: ${text}`);
+
+  // Regrouping never tells the player to strike home.
+  const spent = scene(6, 4);
+  assert(getWarPlan(spent.state).id === 'regroup', 'Too small a host should regroup.');
+  followWarPlan(spent.state);
+  assert(!/before home/.test(JSON.stringify(getWarPlan(spent.state))), 'Home is not a target.');
+
+  // An empty granary stops recruiting.
+  const lean = scene(12, 8);
+  Object.assign(lean.state.factions.olundar.resources, { food: 20, wood: 200, gold: 200, iron: 200 });
+  lean.home.concat(lean.away).forEach((unit) => { unit.hasActed = true; });
+  const step = getWarPlan(lean.state).step;
+  assert(step.kind !== 'train' || step.type === 'engineer', `A starving realm must not train companies: ${JSON.stringify(step)}`);
 });
 
 for (const { name, fn } of checks) {

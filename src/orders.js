@@ -159,7 +159,7 @@ function nearestFoe(foes, x, y) {
   return best;
 }
 
-export function threatReach(foe) {
+function threatReach(foe) {
   const def = UNIT_TYPES[foe.type];
   return (def?.move || 1) + (def?.range || 1);
 }
@@ -169,20 +169,30 @@ function restoreOrder(unit, order, leg) {
   if (leg?.ok !== false) unit.order = order;
 }
 
-function marchLeg(state, unit) {
-  const order = unit.order;
-  const goal = { x: order.x, y: order.y };
+// The tile a march would reach this turn without entering a foe's reach, or null.
+export function marchStride(state, unit, goal, pace = Infinity) {
   const dist = distancesTo(state, unit, [goal], unit);
   const foes = visibleFoes(state, unit);
   const here = dist(unit.x, unit.y) ?? Infinity;
   let best = null;
-  for (const [id, cost] of movementField(state, unit, order.pace || Infinity)) {
+  for (const [id, cost] of movementField(state, unit, pace)) {
     const [x, y] = id.split(',').map(Number);
     const to = dist(x, y);
     if (to === undefined || to >= here) continue;
     if (foes.some((foe) => manhattan(foe.x, foe.y, x, y) <= threatReach(foe))) continue;
     if (!best || to < best.to || (to === best.to && cost < best.cost)) best = { x, y, to, cost };
   }
+  return best;
+}
+
+// Whether a foe stands close enough that dawn would halt this company's march.
+export function wouldHalt(state, unit, foes = visibleFoes(state, unit)) {
+  return foes.some((foe) => manhattan(foe.x, foe.y, unit.x, unit.y) <= Math.max(MARCH_WAKE_RANGE, threatReach(foe)));
+}
+
+function marchLeg(state, unit) {
+  const order = unit.order;
+  const best = marchStride(state, unit, { x: order.x, y: order.y }, order.pace || Infinity);
   if (!best) return null;
   const moved = moveUnit(state, unit.id, best.x, best.y);
   if (moved.ok) restoreOrder(unit, { ...order, stuck: 0 }, moved);

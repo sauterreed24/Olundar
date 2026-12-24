@@ -158,6 +158,7 @@ export function planCard(plan, { brief = false, hideable = false } = {}) {
         <small class="muted">War plan</small>
       </div>
       <p class="plan-count"><span class="plan-bar" aria-hidden="true"><i style="width:${share}%"></i></span>${plan.have > plan.need ? plan.have : `${plan.have} of ${plan.need}`} ${escapeHtml(plan.of)}</p>
+      ${plan.alarm ? `<p class="bad">${escapeHtml(plan.alarm)}</p>` : ''}
       ${plan.step ? `<p class="plan-step">${escapeHtml(plan.step.text)}</p>` : ''}
       <div class="demand-actions">
         ${planButton(plan.step, true)}

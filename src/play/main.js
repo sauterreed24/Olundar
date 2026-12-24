@@ -1654,6 +1654,7 @@ function onDockClick(event) {
     writeStorage(COACH_KEY, '1');
     notice('Tips hidden. The guide (?) brings them back.', 'info');
     renderDock();
+    paint();
     return;
   }
   if (cmd === 'plan-go') {
@@ -2904,6 +2905,8 @@ function planGo() {
   if (result?.ok === false) return;
   if (step.kind === 'march') showPlace(lead);
   else if (Number.isInteger(step.x)) showPlace(step);
+  // The dock was redrawn, so give the keyboard its place back.
+  if (modal.hidden) dock.querySelector('#plan [data-cmd="plan-go"]')?.focus({ preventScroll: true });
 }
 
 function coachGo(stepId) {
@@ -3420,6 +3423,7 @@ function onModalClick(event) {
     removeStorage(COACH_KEY);
     closeModal();
     renderDock();
+    paint();
     return;
   }
   const deleteAutoKind = button.dataset.deleteAutosave;

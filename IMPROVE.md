@@ -12,7 +12,7 @@ The Deadwalkers then march, raid, and spread blight. Barrow raids start around
 turn 6, and marches start at turn 12 on Standard. A Standard win takes about 65–100 turns.
 
 **Run it:** `npm ci && npm start`, then open http://localhost:4173.
-**Gate:** `npm run quality:check`, under a minute and 78 checks. It must pass before any commit.
+**Gate:** `npm run quality:check`, under a minute and 85 checks. It must pass before any commit.
 **Evaluator:** `node eval/run.mjs` plays tuning seeds and prints the scorecard.
 Add `--quick` for the 5 scorecard pairs (~50 s at n=10), `--set hold` for held-out seeds,
 `--n 20` for more seeds, and `--trials court,raiders,coffers` to measure open Trials.
@@ -25,8 +25,10 @@ Add `--quick` for the 5 scorecard pairs (~50 s at n=10), `--set hold` for held-o
   - `idle` never acts. It measures how long neglect survives.
   - `novice` trains at random, charges the nearest visible foe, takes the first
     strike it finds, never retreats, and forgets a third of its units each turn.
-  - `guided` is the novice, except its engineers and scout do exactly what the
-    War Council says. It checks whether the in-game advice can be followed.
+  - `guided` presses the War Plan's button until it has nothing more to say, and
+    strikes what the plan names. It fights like the novice in every other way, so
+    it measures whether the advice alone can win a war. (Until Round 11 it only
+    followed the council's building advice.)
   - `skilled` follows a build order and expands toward ore with outposts. It
     focus-fires using forecasts (archers first, no fatal counterblows), pulls the
     wounded home, holds until it has 9 healthy troops after turn 20, then marches
@@ -78,10 +80,9 @@ Round 9 changed only `index.html`, `src/engine/audio.js`, `src/play/*`, `sw.js`,
 Checks for a human (bots can't judge these): how the rich building cards & Bone Portal inspection, `In strike range` quick-strike buttons, one-tap `Locate` map jumps, `?` War Table Guide & Audio Mixer sliders, Weekly Challenge score export, and the 3 open Trials (`court`, `raiders`, `coffers`) feel on a real phone.
 
 ## Backlog (top first)
-1. **Passive newcomers on Standard:** the guided bot, which follows the council but
-   never leaves home, now falls around turns 62–71 (it was about 98). It wins 60% on
-   Chronicle, and the title screen points there. Consider council advice that says
-   when to march east.
+1. **Iron on far-ore maps:** in about one Standard map in five, the plan's engineers have
+   no mine by turn 30 (78% of 60 fresh seeds made it). The ore lies two outposts away
+   and the dead hold the road, which engineers will not enter. An escort step may help.
 2. **Danger zone, last sliver:** in full bot games about 2 strikes in 900 still land
    outside it, probably where ground opens up during the night.
 3. **War Coffers playtest & balance:** evaluate your feedback on `?try=coffers`
@@ -270,6 +271,32 @@ Skilled Standard wins were never close: the capital kept full health in nine gam
 - Defenders under pact orders now weigh only the six nearest marchers, which keeps End Turn quick.
 
 **Lesson (confirmed):** before raising an enemy's numbers, trace whether it reaches the player at all.
+
+### Round 12 — The War Plan
+Newcomers who did what the council said never attacked, because it never said when, with what, or where. They lost every Standard game around turn 65.
+
+**Kept:**
+1. **The War Plan** (`src/plan.js`): one goal at a time from building the realm to breaking the Portal, progress toward it, the target ringed on the board, and a button that takes the next step. It is in the field dock after the opening coach, and always in the Council.
+2. **Vorgath's fall reveals the Portal,** so the last march has somewhere to go.
+3. **Faster standing orders:** route distances use flat arrays and stop early. In a solo run the worst End Turn with a marching army fell from 59.7 to 20.4 ms. Routes are identical to the old code in over 90,000 probes.
+4. **The iron advice no longer leaks fog.** It used to avoid ore with a hidden foe on it.
+
+**What the traces showed** (each was one line of code and worth more than any tuning):
+- While the host marched, the plan said only "wait", so nothing was built for a hundred turns.
+- With the Portal known but the land between in fog, the plan found no road and stood still for fifty turns.
+- Without a limit it raised sixty companies, which starved and jammed the road.
+- Two engineers were sent to one site. Splitting them took guided wins from 50% to 83%.
+
+**Rejected:** going straight for Vorgath once his seat is known (no difference), and a mine before the Archery Yard (no difference).
+
+**Independent review:** twelve confirmed findings, all fixed, guarded by checks #83 to #85:
+- An engineer with a foe nearby was "sent" for up to 21 turns without moving.
+- The march spent guards that had a foe to strike, and replaced the player's own marches.
+- "Regroup" told the player to strike their own capital. After Vorgath, companies went to the Portal one at a time.
+- A failed march could leave the board changed with no Undo. One absent company held up the whole host.
+- Rival raiders, an empty granary, and unreachable sites were ignored, and the text hid who went home.
+
+**Lesson (confirmed):** advice needs its own player. A bot that does literally what the game says finds the gaps that reading the text does not.
 
 ## Decisions for me
 *(None right now — all 3 open Trials (`court`, `raiders`, `coffers`) remain off by default awaiting your phone playtest verdict.)*
