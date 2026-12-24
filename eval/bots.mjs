@@ -24,8 +24,12 @@ import {
   moveUnit,
   startConstruction,
   startTraining,
-  tileAt
+  forecastWarArt,
+  tileAt,
+  useWarArt,
+  warArtStatus
 } from '../src/rules.js';
+import { chooseLaurel, pendingLaurel } from '../src/laurels.js';
 import { hasTrial } from '../src/trials.js';
 
 const key = (x, y) => `${x},${y}`;
@@ -183,6 +187,28 @@ function bestMoveStrike(state, unit, { avoidExposure = true } = {}) {
   return best;
 }
 
+// Use the company's war art instead of a plain strike whenever its preview is simply
+// better: no counterblow where one was due, a foe crushed, or neighbours scorched.
+function betterArt(state, unit, pick) {
+  if (pick.target.kind !== 'unit') return false;
+  const status = warArtStatus(state, unit);
+  if (!status?.ready || !['shieldBash', 'wheelAway', 'firepot'].includes(status.id)) return false;
+  const art = forecastWarArt(state, unit.id, pick.target.ref.id);
+  if (!art.ok || (pick.f.lethal && !art.lethal)) return false;
+  const worth = (f) => (f.lethal ? 10 : 0) + f.damage - (f.counter || 0) * 1.2;
+  const splash = (art.splash || []).reduce((sum, hit) => sum + (hit.lethal ? 8 : hit.damage), 0);
+  if (worth(art) + splash <= worth(pick.f) + 1) return false;
+  return useWarArt(state, unit.id, pick.target.ref.id).ok;
+}
+
+// Drafts: the skilled player follows a considered list, the others take what comes.
+const LAUREL_TASTE = ['answeringSteel', 'veteranCadre', 'shieldWall', 'volleyDrill', 'fieldSurgeons', 'crownbreakers', 'siegeTrain', 'deepVeins', 'spoilsOfWar', 'sunOiledBlades', 'ashWalkers', 'granaryLaw', 'thunderingHooves', 'masterMasons', 'roadWardens'];
+function draftLaurels(state, choose) {
+  for (let offer = pendingLaurel(state); offer; offer = pendingLaurel(state)) {
+    if (!chooseLaurel(state, choose(offer.options)).ok) return;
+  }
+}
+
 function executeMoveStrike(state, unit, plan) {
   if (plan.x !== unit.x || plan.y !== unit.y) {
     const moved = moveTo(state, unit, plan.x, plan.y);
@@ -191,7 +217,7 @@ function executeMoveStrike(state, unit, plan) {
   if (unit.hasActed) return true;
   // Re-pick after moving: visibility may have changed.
   const pick = bestStrikeHere(state, unit);
-  if (pick && pick.s > -5) doStrike(state, unit, pick.target);
+  if (pick && pick.s > -5 && !betterArt(state, unit, pick)) doStrike(state, unit, pick.target);
   return true;
 }
 
@@ -297,6 +323,8 @@ function queued(state, unitType) {
 // soldiers at the nearest visible foe, strikes the first target it sees, never
 // retreats, and leaves about a third of its units idle.
 export function noviceTurn(state, rng, memo = {}) {
+  const taste = makeRng(`${state.seed}-taste-${state.laurels?.offered || 0}`);
+  draftLaurels(state, (options) => options[Math.floor(taste() * options.length)]);
   const capital = capitalOf(state);
   // Training: one random affordable option per turn.
   const options = [];
@@ -345,6 +373,7 @@ export function noviceTurn(state, rng, memo = {}) {
 export function skilledTurn(state, rng, memo) {
   const capital = capitalOf(state);
   if (!capital) return;
+  draftLaurels(state, (options) => [...options].sort((a, b) => LAUREL_TASTE.indexOf(a) - LAUREL_TASTE.indexOf(b))[0]);
   const r = res(state);
   const army = mine(state).filter((u) => COMBAT_TYPES.has(u.type) && u.type !== 'scout');
   const portal = state.buildings.find((b) => b.type === 'portal');

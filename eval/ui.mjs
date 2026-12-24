@@ -68,6 +68,20 @@ await step('board renders with the turn label', async () => {
   assert((await page.textContent('#turnLabel')).includes('Turn 1'), 'Turn label should read Turn 1.');
 });
 
+await step('The title screen opens first and hands over command by pointer', async () => {
+  assert(await page.$('#modal:not([hidden]) .title-card'), 'A new visitor should meet the title screen.');
+  await page.keyboard.press('Shift+E');
+  assert((await page.textContent('#turnLabel')).includes('Turn 1'), 'Shortcuts must not reach the board behind the title screen.');
+  assert(await hittable(page, '[data-title="begin"]'), 'Take command should be clickable.');
+  await page.click('[data-title="begin"]');
+  await page.waitForTimeout(200);
+  assert(await page.$eval('#modal', (el) => el.hidden), 'Taking command should close the title screen.');
+  assert(await page.$('#coach'), 'The opening coach should offer a first order.');
+  await page.click('[data-cmd="coach-go"]');
+  await page.waitForTimeout(400);
+  assert(/Scout/.test(await page.$eval('.unit-card h2', (el) => el.textContent)), 'The coach should select the scout.');
+});
+
 await step('New campaign dialog sits above the board and its buttons can be clicked', async () => {
   await page.click('#newTop');
   await page.waitForSelector('#modal:not([hidden])');
@@ -277,12 +291,123 @@ await step('Trials switch on via New dialog or ?try= and keep saves separate fro
   await page.waitForTimeout(250);
 
   // URL flag ?try=court activates the trial directly
-  const urlTab = await context.newPage();
+  const urlTab = await page.context().newPage();
   await urlTab.goto(`${base}/?try=court`, { waitUntil: 'networkidle' });
   await urlTab.waitForTimeout(400);
   const urlDock = await urlTab.$eval('#dock', (el) => el.innerText);
   await urlTab.close();
   assert(urlDock.includes("Vorgath's Court"), `Opening ?try=court should enable Vorgath's Court, saw: ${urlDock.slice(0, 200)}`);
+});
+
+// Load a crafted campaign through the ordinary Load dialog. The camera then centres on
+// the capital, so a tile's place on the page follows from the board's own size rule.
+async function openScene(build) {
+  const scene = await page.evaluate(build);
+  await page.evaluate((data) => {
+    localStorage.setItem('olundar.deadwalker.prototype.saveSlots', JSON.stringify([{ id: 'slot-scene', name: 'Scene', savedAt: new Date().toISOString(), turn: 1, status: 'playing', scenarioName: 'Founding', difficultyName: 'Standard', seed: 'scene', data }]));
+  }, scene.data);
+  await page.click('#loadTop');
+  await page.waitForSelector('#modal button[data-slot]');
+  await page.click('#modal button[data-slot]');
+  await page.waitForTimeout(400);
+  return scene;
+}
+async function clickTile(scene, x, y, options = {}) {
+  const box = await page.$eval('#board', (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, w: el.clientWidth, h: el.clientHeight }; });
+  const tile = Math.max(42, Math.min(78, Math.floor(Math.min(box.w / 16, box.h / 11))));
+  const cam = (at, span, limit) => Math.max(0, Math.min(at - span / 2 + 0.5, limit - span));
+  const camX = cam(scene.city.x, box.w / tile, scene.map.w);
+  const camY = cam(scene.city.y, box.h / tile, scene.map.h);
+  await page.mouse.move(box.left + (x - camX + 0.5) * tile, box.top + (y - camY + 0.5) * tile);
+  await page.waitForTimeout(120);
+  const glance = await page.$eval('#glance', (el) => el.textContent);
+  if (options.shift) await page.keyboard.down('Shift');
+  await page.mouse.down();
+  await page.mouse.up();
+  if (options.shift) await page.keyboard.up('Shift');
+  await page.waitForTimeout(300);
+  return glance;
+}
+const dockText = () => page.$eval('#dock', (el) => el.innerText);
+
+await step('Clicking far ground sends a company on a march that End turn carries on', async () => {
+  const scene = await openScene(async () => {
+    const rules = await import('./src/rules.js');
+    const { planMarch, movementField } = await import('./src/orders.js');
+    const { MAP_WIDTH, MAP_HEIGHT } = await import('./src/content.js');
+    const state = rules.createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'Olundar-Founding' });
+    const city = state.buildings.find((b) => b.faction === 'olundar' && b.type === 'city');
+    const legion = state.units.find((u) => u.faction === 'olundar' && u.type === 'legionary');
+    const field = movementField(state, legion);
+    const goal = state.map.tiles
+      .filter((t) => Math.abs(t.x - city.x) <= 5 && Math.abs(t.y - city.y) <= 3 && !field.has(`${t.x},${t.y}`))
+      .filter((t) => !state.units.some((u) => u.x === t.x && u.y === t.y) && !state.buildings.some((b) => b.x === t.x && b.y === t.y))
+      .map((t) => ({ x: t.x, y: t.y, turns: planMarch(state, legion, t.x, t.y)?.turns || 0 }))
+      .sort((a, b) => b.turns - a.turns)[0];
+    return { data: rules.serializeState(state), city: { x: city.x, y: city.y }, map: { w: MAP_WIDTH, h: MAP_HEIGHT }, unit: legion.id, goal };
+  });
+  assert(scene.goal.turns >= 2, 'The scene needs a goal two turns away.');
+  await page.click(`[data-unit="${scene.unit}"]`);
+  await page.waitForTimeout(200);
+  const glance = await clickTile(scene, scene.goal.x, scene.goal.y);
+  assert(glance.includes(`a march of ${scene.goal.turns} turns`), `Hovering far ground should price the march, saw: ${glance}`);
+  await page.click(`[data-unit="${scene.unit}"]`);
+  await page.waitForTimeout(150);
+  assert(/Marching to/.test(await dockText()), 'The unit card should state the standing order.');
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(150);
+  await page.click(`[data-unit="${scene.unit}"]`);
+  assert(!/Marching to/.test(await dockText()), 'Undo should take back the march and its first leg.');
+  await clickTile(scene, scene.goal.x, scene.goal.y, { shift: true });
+  for (let turn = 0; turn < scene.goal.turns + 2; turn += 1) {
+    await page.keyboard.press('Shift+E');
+    await page.waitForTimeout(150);
+  }
+  assert((await page.textContent('#turnLabel')).includes(`Turn ${scene.goal.turns + 3}`), 'Shift+E should end the turn at once, idle companies or not.');
+  const place = await page.evaluate((id) => {
+    const data = JSON.parse(JSON.parse(localStorage.getItem('olundar.deadwalker.autosave')).data);
+    const unit = (data.state || data).units.find((u) => u.id === id);
+    return unit && { x: unit.x, y: unit.y, order: unit.order || null };
+  }, scene.unit);
+  assert(place && Math.abs(place.x - scene.goal.x) + Math.abs(place.y - scene.goal.y) <= 2, `The company should arrive, stood at ${JSON.stringify(place)} for ${JSON.stringify(scene.goal)}.`);
+});
+
+await step('Felling a march captain opens the laurel draft, and a war art can be aimed on the map', async () => {
+  const scene = await openScene(async () => {
+    const rules = await import('./src/rules.js');
+    const { MAP_WIDTH, MAP_HEIGHT } = await import('./src/content.js');
+    const state = rules.createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'Olundar-Founding' });
+    const city = state.buildings.find((b) => b.faction === 'olundar' && b.type === 'city');
+    const legion = state.units.find((u) => u.faction === 'olundar' && u.type === 'legionary');
+    const archer = state.units.find((u) => u.faction === 'olundar' && u.type === 'archer');
+    const open = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => ({ x: legion.x + dx, y: legion.y + dy }))
+      .filter((t) => rules.canEnter(state, legion, t.x, t.y) && !state.buildings.some((b) => b.x === t.x && b.y === t.y));
+    const captain = rules.addUnit(state, 'graveKnight', 'dead', open[0].x, open[0].y);
+    captain.name = 'Hesk Ironjaw';
+    captain.captain = { trait: 'frenzy', attack: 1, since: 1 };
+    captain.hp = 1;
+    const thrall = rules.addUnit(state, 'boneThrall', 'dead', archer.x, archer.y + 2);
+    return { data: rules.serializeState(state), city: { x: city.x, y: city.y }, map: { w: MAP_WIDTH, h: MAP_HEIGHT }, unit: legion.id, archer: archer.id, thrall: { x: thrall.x, y: thrall.y } };
+  });
+  await page.click(`[data-unit="${scene.archer}"]`);
+  await page.click('[data-cmd="art-aim"]');
+  await clickTile(scene, scene.thrall.x, scene.thrall.y);
+  await page.waitForTimeout(100);
+  assert(/Pinning Volley/.test(await page.$eval('#toast', (el) => el.textContent)), 'A click on an aimed foe should loose the war art.');
+  await page.click(`[data-unit="${scene.unit}"]`);
+  await page.click('[data-cmd="quick-strike"].primary');
+  await page.waitForSelector('#modal:not([hidden]) .laurel-draft', { timeout: 5000 });
+  assert(/Hesk Ironjaw has fallen|First blood/.test(await page.$eval('.laurel-draft', (el) => el.innerText)), 'The draft should say what earned it.');
+  await page.waitForTimeout(500);
+  await page.click('[data-laurel]');
+  await page.waitForTimeout(1300);
+  assert(await page.$('#modal:not([hidden]) .laurel-draft'), 'A second waiting laurel should be offered next.');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(150);
+  assert(await page.$('[data-cmd="open-laurel"]'), 'A postponed laurel should wait in the dock.');
+  await page.click('[data-tab="council"]');
+  assert(/Laurels \(1\//.test(await dockText()), 'The Council should list the laurel that was chosen.');
+  await page.click('[data-tab="field"]');
 });
 
 await step('No page errors', async () => {

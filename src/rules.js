@@ -3276,6 +3276,7 @@ export function strikeModifiers(state, attacker, defender) {
     if (defender.marked === state.turn) add('marked', 2);
   }
   add('captain', attacker.captain?.attack || 0);
+  add('crown-bound', attacker.bound || 0);
   if (captainNear(state, attacker, 'frenzy')) add('frenzy', 1);
   if (captainNear(state, defender, 'bulwark')) add('bulwark', -1);
   if (shieldWallHolds(state, defender)) add('shield wall', -1);
@@ -5115,6 +5116,12 @@ function dispatchDeadwalkerMarch(state, config, camp) {
     unit.march = true;
     unit.wave = waveId;
     if (raidTarget) unit.marchTargetId = raidTarget.id;
+    // On the hardest rung the Crown binds its marchers tighter than common dead.
+    if (config.boundHp || config.boundAttack) {
+      unit.bound = config.boundAttack || 0;
+      unit.maxHp += config.boundHp || 0;
+      unit.hp = unit.maxHp;
+    }
   };
   // Conscript the standing dead nearest to Olundar so the eastern horde turns west.
   const standing = state.units

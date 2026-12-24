@@ -4,7 +4,7 @@
  * Ground, features, then y-sorted buildings and units, so the map reads back-to-front.
  */
 
-import { BUILDING_TYPES, FACTIONS, MAP_HEIGHT, MAP_WIDTH, TERRAIN, UNIT_TYPES } from '../content.js';
+import { BUILDING_TYPES, CAPTAIN_TRAITS, FACTIONS, MAP_HEIGHT, MAP_WIDTH, TERRAIN, UNIT_TYPES } from '../content.js';
 import { inBounds, neighbors4 } from '../map.js';
 import {
   canBuildOn,
@@ -20,6 +20,8 @@ import {
   getDeadwalkerCampaign,
   getWarCouncil,
   canStillMove,
+  CAPTAIN_REACH,
+  forecastWarArt,
   isEnemy,
   isRevealed,
   isVisible,
@@ -32,7 +34,7 @@ import {
   UNIT_RANKS,
   unitRank
 } from '../rules.js';
-import { movementField } from '../orders.js';
+import { knownGround, movementField, planMarch } from '../orders.js';
 
 const TERRAIN_INK = {
   plains: ['#b7c85a', '#e4f0a4', '#6f8a2e'],
@@ -177,6 +179,7 @@ export { movementField };
 
 function enemyReachOrigins(state, enemy, capital) {
   const origins = [{ x: enemy.x, y: enemy.y }];
+  if (enemy.pinned) return origins;
   const isMarchingDead = enemy.faction === 'dead' && Boolean(enemy.march);
   if (!isMarchingDead) {
     // Non-marching Deadwalkers and hostile living units step at most 1 tile via aiMoveToward.
@@ -236,6 +239,15 @@ export function dangerZone(state) {
     }
   }
   return tiles;
+}
+
+// Ground a click would send this company toward over several turns: known, open, empty
+// of anything the player might rather select, and past this turn's reach.
+export function farMarchTile(state, unit, field, tile) {
+  if (!unit || !tile || (tile.x === unit.x && tile.y === unit.y) || field?.has(key(tile.x, tile.y))) return false;
+  if (!knownGround(state, unit, tile.x, tile.y)) return false;
+  if (state.buildings.some((b) => b.x === tile.x && b.y === tile.y && b.type !== 'road')) return false;
+  return !(isVisible(state, tile.x, tile.y) && state.units.some((other) => other.x === tile.x && other.y === tile.y));
 }
 
 export function stoodBeside(state, building) {
@@ -456,7 +468,8 @@ export function createBoard(canvas) {
   }
 
   function ensureField(state, unit) {
-    const id = unit ? `${unit.id}:${unit.x},${unit.y}:${unit.hasActed}:${unit.moved}:${state.turn}` : '';
+    // Laurels and decrees change how far a company can march, so its reach is part of the key.
+    const id = unit ? `${unit.id}:${unit.x},${unit.y}:${unit.hasActed}:${unit.moved}:${effectiveMoveRange(state, unit)}:${state.turn}` : '';
     if (id !== view.fieldKey) {
       view.fieldKey = id;
       view.field = unit && unit.faction === 'olundar' && canStillMove(unit) ? movementField(state, unit) : new Map();
@@ -478,7 +491,7 @@ export function createBoard(canvas) {
   function ensureDanger(state, enabled, seen, revealed) {
     if (!enabled) return null;
     const foes = Object.keys(state.factions || {}).filter((id) => id !== 'olundar' && isEnemy(state, 'olundar', id)).join(',');
-    const id = `${state.seed}|${state.turn}|${seen}|${revealed}|${foes}|${state.buildings.length}|${state.units.map((u) => `${u.id}:${u.faction}:${u.type}:${u.march ? 1 : 0}:${u.x},${u.y}`).join(';')}`;
+    const id = `${state.seed}|${state.turn}|${seen}|${revealed}|${foes}|${state.buildings.length}|${state.units.map((u) => `${u.id}:${u.faction}:${u.type}:${u.march ? 1 : 0}${u.pinned ? 'p' : ''}:${u.x},${u.y}`).join(';')}`;
     if (id !== view.dangerKey) {
       view.dangerKey = id;
       view.danger = dangerZone(state);
@@ -486,7 +499,23 @@ export function createBoard(canvas) {
     return view.danger;
   }
 
-  function paint(state, { hover = null, selectedUnitId = null, selectedBuildingId = null, buildType = null, showDanger = false } = {}) {
+  // The dotted road of a march that takes more than one turn: the company's standing
+  // order, or the one a click on this tile would give.
+  function ensureRoad(state, unit, hover, revealed, busy) {
+    let goal = null;
+    if (unit?.faction === 'olundar' && !busy) {
+      if (hover && canStillMove(unit) && farMarchTile(state, unit, view.field, hover)) goal = hover;
+      else if (unit.order?.type === 'march') goal = unit.order;
+    }
+    const id = goal ? `${unit.id}:${unit.x},${unit.y}:${unit.moved}:${unit.hasActed}:${goal.x},${goal.y}:${revealed}:${state.buildings.length}:${state.turn}:${effectiveMoveRange(state, unit)}` : '';
+    if (id !== view.roadKey) {
+      view.roadKey = id;
+      view.road = goal ? planMarch(state, unit, goal.x, goal.y) : null;
+    }
+    return view.road;
+  }
+
+  function paint(state, { hover = null, selectedUnitId = null, selectedBuildingId = null, buildType = null, showDanger = false, art = null } = {}) {
     const frame = layout();
     const selectedUnit = state.units.find((unit) => unit.id === selectedUnitId) || null;
     const field = buildType ? new Map() : ensureField(state, selectedUnit);
@@ -501,7 +530,8 @@ export function createBoard(canvas) {
     }
     noteIdle(Boolean(selectedUnit && !selectedUnit.hasActed));
     const started = clock();
-    paintPieces(canvas, state, frame, { hover, selectedUnit, selectedBuildingId, field, sites, buildType, danger });
+    const road = ensureRoad(state, selectedUnit, hover, revealed, Boolean(buildType || art));
+    paintPieces(canvas, state, frame, { hover, selectedUnit, selectedBuildingId, field, sites, buildType, danger, road, art });
     const ctx = canvas.getContext('2d');
     const route = hover && selectedUnit && field.has(`${hover.x},${hover.y}`)
       ? traceMovePath(field, selectedUnit, hover.x, hover.y)
@@ -533,6 +563,7 @@ export function createBoard(canvas) {
     glideTo,
     shake,
     movementField: () => view.field,
+    road: () => view.road || null,
     buildSites: () => view.buildSites
   };
 }
@@ -921,7 +952,7 @@ function paintTerrain(surface, state, frame) {
   paintVignette(ctx);
 }
 
-function paintPieces(surface, state, frame, { hover, selectedUnit, selectedBuildingId, field, sites, buildType, danger = null }) {
+function paintPieces(surface, state, frame, { hover, selectedUnit, selectedBuildingId, field, sites, buildType, danger = null, road = null, art = null }) {
   const ctx = surface.getContext('2d');
   ctx.clearRect(0, 0, surface.width, surface.height);
   const x0 = Math.floor(frame.camX);
@@ -956,7 +987,8 @@ function paintPieces(surface, state, frame, { hover, selectedUnit, selectedBuild
   if (hover && selectedUnit && field.has(`${hover.x},${hover.y}`)) {
     drawMovePath(ctx, frame, traceMovePath(field, selectedUnit, hover.x, hover.y), field);
   }
-  if (!buildType) drawReach(ctx, state, frame, selectedUnit, x0, y0, x1, y1);
+  if (!buildType) drawReach(ctx, state, frame, selectedUnit, x0, y0, x1, y1, art?.range);
+  if (road) drawLongRoad(ctx, frame, road);
   if (selectedUnit) drawThreatLines(ctx, frame, visibleThreats(state, selectedUnit), selectedUnit);
   if (buildType) {
     const plans = sitePlans(state, buildType, sites);
@@ -975,7 +1007,8 @@ function paintPieces(surface, state, frame, { hover, selectedUnit, selectedBuild
   paintDawn(ctx, frame);
   paintSight(ctx, frame);
 
-  const strike = !buildType && selectedUnit && hover ? hoverStrike(state, selectedUnit, hover.x, hover.y) : null;
+  const strike = buildType || !selectedUnit || !hover ? null
+    : art ? artStrike(state, selectedUnit, hover.x, hover.y) : hoverStrike(state, selectedUnit, hover.x, hover.y);
   const props = [];
   for (const building of state.buildings) {
     if (building.type === 'road') continue;
@@ -990,16 +1023,21 @@ function paintPieces(surface, state, frame, { hover, selectedUnit, selectedBuild
     props.push({ rank: 1, x: place.x, y: place.y, unit, place });
   }
   props.sort((a, b) => a.y - b.y || a.x - b.x || a.rank - b.rank);
+  for (const prop of props) {
+    if (prop.unit?.captain) drawCaptainGround(ctx, frame, prop.unit, prop.place, hover?.x === prop.unit.x && hover?.y === prop.unit.y);
+  }
   const seats = new Map(olundarCompany(state).map((unit, index) => [unit.id, index + 1]));
   for (const prop of props) {
     if (prop.building) {
       const loss = strike && prop.building.x === strike.x && prop.building.y === strike.y ? strike.damage : 0;
       drawBuilding(ctx, frame, prop.building, prop.building.id === selectedBuildingId, isVisible(state, prop.building.x, prop.building.y), loss, musterLabel(prop.building) || yieldLabel(state, prop.building));
     } else {
-      const attack = selectedUnit && !selectedUnit.hasActed && isAttackTarget(state, selectedUnit, prop.unit);
+      const attack = art
+        ? (art.targets.has(prop.unit.id) ? '#e0a02c' : '')
+        : (selectedUnit && !selectedUnit.hasActed && isAttackTarget(state, selectedUnit, prop.unit) ? '#d23b2e' : '');
       const aim = prop.unit.id === selectedUnit?.id ? hover : null;
       const loss = strike && prop.unit.x === strike.x && prop.unit.y === strike.y ? strike.damage : 0;
-      drawUnit(ctx, frame, prop.unit, prop.unit.id === selectedUnit?.id, attack, prop.place, aim, loss, seats.get(prop.unit.id) || 0);
+      drawUnit(ctx, frame, prop.unit, prop.unit.id === selectedUnit?.id, attack, prop.place, aim, loss, seats.get(prop.unit.id) || 0, state.turn);
     }
   }
   if (!buildType) {
@@ -1060,6 +1098,7 @@ function paintPieces(surface, state, frame, { hover, selectedUnit, selectedBuild
   }
   if (buildType && hover) drawBuildGhost(ctx, frame, buildType, hover, sites, state);
   if (strike) drawStrikePreview(ctx, frame, selectedUnit, strike);
+  if (strike?.push) drawShove(ctx, frame, hover, strike.push);
   if (hover) {
     drawCoverMark(ctx, frame, state, hover);
     drawBrackets(ctx, tileRect(frame, hover.x, hover.y), 'rgba(255, 248, 220, 0.95)', 0.08);
@@ -1218,7 +1257,8 @@ function paintMarches(ctx, state, frame) {
 }
 
 function minimapBox(canvasWidth, frame) {
-  const scale = Math.max(3, Math.min(5, (frame.baseTile || frame.tile) * 0.09));
+  // On a phone the chart may not take more than two fifths of the board's width.
+  const scale = Math.min(Math.max(3, Math.min(5, (frame.baseTile || frame.tile) * 0.09)), Math.max(1.6, canvasWidth * 0.38 / MAP_WIDTH));
   const pad = 12 * frame.dpr;
   const width = MAP_WIDTH * scale;
   const height = MAP_HEIGHT * scale;
@@ -1444,7 +1484,7 @@ export function warClock(state) {
   const wave = camp.waves?.[0];
   if (wave) {
     const where = wave.revealed ? ` at ${wave.x},${wave.y}` : '';
-    return { title: 'A march gathers', detail: `${wave.gathered}/${wave.size} dead massed${where}. They strike together.` };
+    return { title: 'A march gathers', detail: `${wave.gathered}/${wave.size} dead massed${where}${wave.captain ? ` under ${wave.captain}` : ''}. They strike together.` };
   }
   if (camp.raid) {
     const where = camp.raid.revealed ? ` at ${camp.raid.x},${camp.raid.y}` : '';
@@ -2615,9 +2655,9 @@ function drawThreatLines(ctx, frame, threats, unit) {
   ctx.restore();
 }
 
-function drawReach(ctx, state, frame, unit, x0, y0, x1, y1) {
+function drawReach(ctx, state, frame, unit, x0, y0, x1, y1, reach = 0) {
   if (!unit || unit.hasActed || unit.faction !== 'olundar') return;
-  const range = UNIT_TYPES[unit.type]?.range || 1;
+  const range = reach || UNIT_TYPES[unit.type]?.range || 1;
   for (let y = y0; y < y1; y += 1) {
     for (let x = x0; x < x1; x += 1) {
       if (!inBounds(x, y) || !isVisible(state, x, y)) continue;
@@ -2647,7 +2687,7 @@ function faceOf(unit, aim) {
   return facing.get(unit.id) || -1;
 }
 
-function drawUnit(ctx, frame, unit, selected, attack, place = null, aim = null, pending = 0, seat = 0) {
+function drawUnit(ctx, frame, unit, selected, attack, place = null, aim = null, pending = 0, seat = 0, turn = 0) {
   const spot = place || { x: unit.x, y: unit.y };
   const rect = tileRectAt(frame, spot.x, spot.y);
   const s = rect.s;
@@ -2703,7 +2743,11 @@ function drawUnit(ctx, frame, unit, selected, attack, place = null, aim = null, 
     ctx.arc(s * 0.5, s * 0.52, s * (0.62 - amount * 0.34), 0, Math.PI * 2);
     ctx.stroke();
   }
-  if (unit.faction === 'olundar' && !unit.hasActed && !walking) {
+  if (unit.captain) drawCaptainMark(ctx, s);
+  if (unit.faction !== 'olundar') drawAfflictions(ctx, s, unit, turn);
+  if (unit.faction === 'olundar' && unit.order && !walking) {
+    drawOrderToken(ctx, s, unit.order.type);
+  } else if (unit.faction === 'olundar' && !unit.hasActed && !walking) {
     ctx.save();
     ctx.translate(s * 0.8, s * 0.05);
     ctx.rotate(Math.sin((frameNow + unit.y * 40) / 180) * 0.18);
@@ -2743,11 +2787,206 @@ function drawUnit(ctx, frame, unit, selected, attack, place = null, aim = null, 
   drawHealthPip(ctx, s * 0.22, s * 0.9, s * 0.56, Math.max(4, s * 0.055), unit.hp / unit.maxHp, pending / unit.maxHp);
   const rank = UNIT_RANKS.indexOf(unitRank(unit));
   if (rank > 0) drawChevrons(ctx, s * 0.16, s * 0.72, s, rank);
-  if (attack) drawBrackets(ctx, { x: s * 0.02, y: s * 0.02, s: s * 0.96 }, '#d23b2e', 0);
+  if (attack) drawBrackets(ctx, { x: s * 0.02, y: s * 0.02, s: s * 0.96 }, attack, 0);
   if (selected) {
     const glow = 0.62 + 0.38 * (0.5 + 0.5 * Math.sin(frameNow / 180));
     drawBrackets(ctx, { x: s * 0.06, y: s * 0.06, s: s * 0.88 }, `rgba(244, 212, 138, ${glow})`, 0);
   }
+  ctx.restore();
+}
+
+// A march captain stands out from its ranks: a blood-dark ring on the ground, wider
+// when hovered to show how far its trait reaches, and a crown above its head.
+function drawCaptainGround(ctx, frame, unit, place, aimed) {
+  const rect = tileRectAt(frame, place.x, place.y);
+  const s = rect.s;
+  const cx = rect.x + s * 0.5;
+  const cy = rect.y + s * 0.84;
+  ctx.save();
+  const glow = ctx.createRadialGradient(cx, cy, s * 0.05, cx, cy, s * 0.52);
+  glow.addColorStop(0, 'rgba(196, 40, 28, 0.55)');
+  glow.addColorStop(1, 'rgba(196, 40, 28, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, s * 0.52, s * 0.22, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(232, 96, 64, 0.9)';
+  ctx.lineWidth = Math.max(1.5, s * 0.03);
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, s * 0.36, s * 0.12, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  if (aimed) {
+    const reach = (CAPTAIN_REACH + 0.5) * s;
+    const my = rect.y + s * 0.5;
+    ctx.setLineDash([s * 0.12, s * 0.09]);
+    ctx.fillStyle = 'rgba(150, 30, 22, 0.13)';
+    ctx.beginPath();
+    ctx.moveTo(cx, my - reach);
+    ctx.lineTo(cx + reach, my);
+    ctx.lineTo(cx, my + reach);
+    ctx.lineTo(cx - reach, my);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawCaptainMark(ctx, s) {
+  const w = s * 0.26;
+  const x = s * 0.5 - w / 2;
+  const y = s * -0.62;
+  const h = s * 0.15;
+  ctx.save();
+  ctx.fillStyle = '#c4281c';
+  ctx.strokeStyle = '#2a0a06';
+  ctx.lineWidth = Math.max(1.2, s * 0.022);
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x, y + h);
+  ctx.lineTo(x - s * 0.015, y + h * 0.15);
+  ctx.lineTo(x + w * 0.28, y + h * 0.55);
+  ctx.lineTo(x + w * 0.5, y);
+  ctx.lineTo(x + w * 0.72, y + h * 0.55);
+  ctx.lineTo(x + w + s * 0.015, y + h * 0.15);
+  ctx.lineTo(x + w, y + h);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+// A pinned foe wears a nailed-down arrow, a marked one a hunter's ring.
+function drawAfflictions(ctx, s, unit, turn) {
+  if (unit.marked === turn) {
+    ctx.save();
+    ctx.strokeStyle = '#f0c866';
+    ctx.lineWidth = Math.max(1.6, s * 0.032);
+    const cx = s * 0.84;
+    const cy = s * 0.2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, s * 0.09, 0, Math.PI * 2);
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      ctx.moveTo(cx + dx * s * 0.05, cy + dy * s * 0.05);
+      ctx.lineTo(cx + dx * s * 0.14, cy + dy * s * 0.14);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+  if (unit.pinned) {
+    ctx.save();
+    ctx.strokeStyle = '#3a2416';
+    ctx.lineWidth = Math.max(1.8, s * 0.035);
+    for (const dx of [0.26, 0.5, 0.74]) {
+      ctx.beginPath();
+      ctx.moveTo(s * (dx + 0.07), s * 0.62);
+      ctx.lineTo(s * dx, s * 0.84);
+      ctx.stroke();
+      ctx.fillStyle = '#f4efe4';
+      ctx.beginPath();
+      ctx.arc(s * (dx + 0.075), s * 0.61, s * 0.032, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+// A company on a standing order carries a small seal instead of a pennant.
+function drawOrderToken(ctx, s, type) {
+  const cx = s * 0.85;
+  const cy = s * 0.17;
+  const r = s * 0.12;
+  ctx.save();
+  ctx.fillStyle = '#fff6e0';
+  ctx.strokeStyle = '#6a4a28';
+  ctx.lineWidth = Math.max(1.2, s * 0.022);
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = '#8f2418';
+  ctx.fillStyle = '#8f2418';
+  ctx.lineWidth = Math.max(1.4, s * 0.028);
+  ctx.beginPath();
+  if (type === 'explore') {
+    ctx.moveTo(cx, cy - r * 0.68);
+    ctx.lineTo(cx + r * 0.28, cy);
+    ctx.lineTo(cx, cy + r * 0.68);
+    ctx.lineTo(cx - r * 0.28, cy);
+    ctx.closePath();
+    ctx.fill();
+  } else if (type === 'sentry') {
+    ctx.moveTo(cx - r * 0.5, cy - r * 0.5);
+    ctx.lineTo(cx + r * 0.5, cy - r * 0.5);
+    ctx.lineTo(cx + r * 0.42, cy + r * 0.2);
+    ctx.lineTo(cx, cy + r * 0.65);
+    ctx.lineTo(cx - r * 0.42, cy + r * 0.2);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    ctx.moveTo(cx - r * 0.55, cy);
+    ctx.lineTo(cx + r * 0.5, cy);
+    ctx.moveTo(cx + r * 0.08, cy - r * 0.42);
+    ctx.lineTo(cx + r * 0.52, cy);
+    ctx.lineTo(cx + r * 0.08, cy + r * 0.42);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// Pebbles along a road of many turns, with a numbered milestone where each day ends.
+function drawLongRoad(ctx, frame, road) {
+  const { path, turns } = road;
+  ctx.save();
+  for (let index = 1; index < path.length; index += 1) {
+    const step = path[index];
+    const rect = tileRect(frame, step.x, step.y);
+    const cx = rect.x + rect.s / 2;
+    const cy = rect.y + rect.s * 0.62;
+    const last = index === path.length - 1;
+    const camp = last || path[index + 1].turn !== step.turn;
+    if (!camp || !step.turn) {
+      ctx.fillStyle = 'rgba(92, 48, 12, 0.85)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(3, rect.s * 0.075), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(240, 200, 102, 0.98)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(1.8, rect.s * 0.046), 0, Math.PI * 2);
+      ctx.fill();
+      continue;
+    }
+    const label = last ? `${turns} turn${turns === 1 ? '' : 's'}` : String(step.turn);
+    const size = Math.max(11, Math.round(rect.s * (last ? 0.24 : 0.2)));
+    ctx.font = `700 ${size}px Palatino, Georgia, serif`;
+    const width = Math.max(size * 1.5, ctx.measureText(label).width + size * 0.8);
+    const height = size * 1.45;
+    ctx.fillStyle = last ? '#8f2418' : 'rgba(255, 246, 224, 0.96)';
+    ctx.strokeStyle = last ? '#f0c866' : '#6a4a28';
+    ctx.lineWidth = Math.max(1.2, rect.s * 0.022);
+    roundRect(ctx, cx - width / 2, cy - height / 2, width, height, height / 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = last ? '#fff1c4' : '#3a2416';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, cx, cy + 0.5);
+  }
+  ctx.restore();
+}
+
+function drawShove(ctx, frame, from, to) {
+  const a = tileRect(frame, from.x, from.y);
+  const b = tileRect(frame, to.x, to.y);
+  drawBrackets(ctx, b, 'rgba(224, 160, 44, 0.95)', 0.14);
+  ctx.save();
+  ctx.strokeStyle = 'rgba(224, 160, 44, 0.98)';
+  ctx.lineWidth = Math.max(3, a.s * 0.06);
+  ctx.setLineDash([a.s * 0.1, a.s * 0.07]);
+  ctx.beginPath();
+  ctx.moveTo(a.x + a.s / 2, a.y + a.s * 0.6);
+  ctx.lineTo(b.x + b.s / 2, b.y + b.s * 0.6);
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -2819,7 +3058,7 @@ function paintWaves(ctx, state, frame) {
     ctx.beginPath();
     ctx.arc(cx + rect.s * 0.13, rect.y + rect.s * 0.28, rect.s * 0.055, 0, Math.PI * 2);
     ctx.fill();
-    const label = `gathers ${wave.gathered}/${wave.size}`;
+    const label = `${wave.captain ? `${wave.captain} ` : ''}gathers ${wave.gathered}/${wave.size}`;
     const size = Math.max(11, Math.round(frame.tile * 0.2));
     ctx.font = `700 ${size}px Palatino, Georgia, serif`;
     const width = ctx.measureText(label).width + size;
@@ -3314,6 +3553,17 @@ export function hoverStrike(state, unit, x, y) {
   };
 }
 
+// What an armed war art would do to the foe under the cursor.
+export function artStrike(state, unit, x, y) {
+  const foe = isVisible(state, x, y) ? state.units.find((item) => item.x === x && item.y === y) : null;
+  if (!foe || foe.id === unit.id) return null;
+  const forecast = forecastWarArt(state, unit.id, foe.id);
+  if (!forecast.ok) return null;
+  const back = forecast.counter > 0 ? `, takes ${forecast.counter}` : '';
+  const label = forecast.lethal ? 'falls' : forecast.damage ? `−${forecast.damage}${back}` : 'marked';
+  return { x, y, damage: forecast.damage || 0, lethal: Boolean(forecast.lethal), counter: forecast.counter || 0, push: forecast.push || null, label };
+}
+
 export function visibleMarchAnchor(state, moves) {
   const city = state.buildings.find((building) => building.type === 'city' && building.faction === 'olundar');
   const originX = city?.x ?? 0;
@@ -3469,6 +3719,9 @@ export function coverClause(forecast) {
   if (forecast.terrainDefense > 0) bits.push(`holds ${forecast.terrainDefense}`);
   else if (forecast.terrainDefense < 0) bits.push('bare ground');
   if (forecast.fortified) bits.push(`guard ${forecast.fortified}`);
+  for (const { label, amount } of forecast.modifiers || []) {
+    if (label !== 'charge') bits.push(`${label} ${amount > 0 ? '+' : '−'}${Math.abs(amount)}`);
+  }
   return bits.join(', ');
 }
 
@@ -3499,7 +3752,11 @@ export function hoverSummary(state, tile, field) {
       const def = UNIT_TYPES[unit.type];
       const atk = def ? def.attack + unitRank(unit).attack : 0;
       const rng = def && def.range > 1 ? ` · rng ${def.range}` : '';
-      parts.push(`${unit.name} (${unit.hp}/${unit.maxHp} HP · atk ${atk}${rng})`);
+      parts.push(`${unit.name} (${unit.hp}/${unit.maxHp} HP · atk ${atk + (unit.captain?.attack || 0)}${rng})`);
+      const trait = CAPTAIN_TRAITS[unit.captain?.trait];
+      if (trait) parts.push(`march captain, ${trait.name}: ${trait.text} Fell it for a laurel`);
+      if (unit.pinned) parts.push('pinned');
+      if (unit.marked === state.turn) parts.push('marked: +2 to every strike');
     }
   }
   if (building) {

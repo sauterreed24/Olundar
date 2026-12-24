@@ -1,5 +1,6 @@
 import { BUILDING_TYPES, DIFFICULTY_PRESETS, FACTIONS, MAP_HEIGHT, MAP_WIDTH, RESOURCE_NAMES, SCENARIOS, SUN_EDICTS, UNIT_TYPES } from '../content.js';
 import {
+  armyMarchCommand,
   attackCommand,
   buildCommand,
   crisisCommand,
@@ -10,19 +11,22 @@ import {
   fieldOrderCommand,
   fortifyCommand,
   getCommandHistory,
+  laurelCommand,
   moveCommand,
   promiseDemandCommand,
+  standingOrderCommand,
   trainCommand,
-  upgradeCommand
+  upgradeCommand,
+  warArtCommand
 } from '../engine/commands.js';
 import { registerPwa } from '../pwa.js';
 import {
   attackOptionsFor,
   createGame,
   deserializeState,
-  endTurn,
   forecastBuildingAttack,
   forecastUnitAttack,
+  forecastWarArt,
   factionBooks,
   findSpawnNear,
   formatCost,
@@ -61,19 +65,27 @@ import {
   upgradeCostFor,
   unitRank,
   nextUnitRank,
-  canStillMove
+  canStillMove,
+  effectiveMoveRange,
+  getIronRoute,
+  warArtStatus,
+  warArtTargets
 } from '../rules.js';
+import { ownedLaurels, pendingLaurel } from '../laurels.js';
+import { describeOrder, endTurnWithOrders, movementField, planMarch } from '../orders.js';
+import { captainNote, coachCard, coachStep, escapeHtml, laurelBanner, laurelCard, laurelDraftHtml, titleHtml } from './panels.js';
 import { fallCause, formatRecordSummary, noteCampaignEnd, parseRecords, recordsFor, recordsStorageKey, victoryCause } from '../records.js';
 import { TRIALS, TRIAL_AUTOSAVE_KEY, TRIAL_SAVE_SLOTS_KEY, activeTrials, isTrialGame, parseTrialIds, trialLabel, trialsFromSearch } from '../trials.js';
 import { createSaveSlot, defaultSaveSlotName, parseSaveSlots, removeSaveSlot, serializeSaveSlots, upsertSaveSlot } from '../saveSlots.js';
 import { importSaveSnapshot } from '../saveTransfer.js';
 import { initAudioPreference, audioCueForCommand, playAudioCue, toggleAudio, audioIsEnabled, getBusVolumes, setAudioEnabled, setAudioVolume, setBusVolume, updateAmbientTileSound, updateDynamicMusic } from '../audio.js';
-import { BUILDING_SPRITE_ORDER, approachFor, coverClause, createBoard, dawnStepFor, groundAStepWouldOpen, holdingLine, hostsReaching, hoverSummary, loadUnitSprites, musterGround, musterOnTile, plannedYieldLabel, reachersFor, stoodBeside, traceMovePath, UNIT_SPRITE_ORDER, visibleMarchAnchor, visibleThreats, warClock } from './board.js';
+import { BUILDING_SPRITE_ORDER, approachFor, coverClause, createBoard, dawnStepFor, farMarchTile, groundAStepWouldOpen, holdingLine, hostsReaching, hoverSummary, loadUnitSprites, musterGround, musterOnTile, plannedYieldLabel, reachersFor, stoodBeside, traceMovePath, UNIT_SPRITE_ORDER, visibleMarchAnchor, visibleThreats, warClock } from './board.js';
 
 const SAVE_KEY = 'olundar.deadwalker.prototype.save';
 const SAVE_SLOTS_KEY = 'olundar.deadwalker.prototype.saveSlots';
 const AUTOSAVE_KEY = 'olundar.deadwalker.autosave';
 const AUDIO_MIXER_KEY = 'olundar.audio.mixer';
+const COACH_KEY = 'olundar.coach.hidden';
 const BUILD_ORDER = ['farm', 'lumberCamp', 'mine', 'road', 'watchtower', 'wall', 'rallyBanner', 'barracks', 'archeryYard', 'stable', 'workshop', 'shrine', 'outpost'];
 const RESOURCE_ICONS = {
   food: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14V6M8 8c2.2-1.6 3.2-3.6 2.4-6-2.2.8-3.4 2.8-2.4 6M8 9C6 7.2 4.2 6.2 3 3c.2 3 2.2 4.8 5 6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
@@ -101,6 +113,10 @@ let resumePrompt = initialTrials.length ? null : (() => {
 })();
 let hover = null;
 let armedStrike = null;
+// A war art waiting for its target, and a long march previewed by a first tap.
+let armedArt = null;
+let armedRoad = null;
+let coachHidden = readStorage(COACH_KEY) === '1';
 let touchInspect = false;
 let showDanger = false;
 let buildType = null;
@@ -214,6 +230,7 @@ function boot() {
   board.watch(() => paint());
   renderChrome();
   paint();
+  if (!initialTrials.length) openTitle();
 }
 
 function syncSoundscape(inCombatHint = false) {
@@ -253,8 +270,16 @@ function paint() {
     selectedUnitId: state.selectedUnitId,
     selectedBuildingId: state.selectedBuildingId,
     buildType,
-    showDanger
+    showDanger,
+    art: artOverlay()
   });
+}
+
+function artOverlay() {
+  const unit = state.units.find((item) => item.id === state.selectedUnitId);
+  if (!armedArt || !unit || unit.id !== armedArt.unitId || unit.hasActed) return null;
+  const targets = warArtTargets(state, unit).filter((foe) => forecastWarArt(state, unit.id, foe.id).ok);
+  return { range: warArtStatus(state, unit)?.range || 1, targets: new Set(targets.map((foe) => foe.id)) };
 }
 
 function renderChrome() {
@@ -276,6 +301,8 @@ function renderChrome() {
 
 function councilBadge() {
   if (state.status !== 'playing') return '';
+  const drafts = state.laurels?.pending?.length || 0;
+  if (drafts) return `<span class="tab-badge" title="${drafts} laurel${drafts === 1 ? '' : 's'} to choose">${drafts}</span>`;
   const crisis = getCrisisCouncil(state);
   if (crisis.events.length) return `<span class="tab-badge" title="${crisis.events.length} crisis ruling waiting">${crisis.events.length}</span>`;
   const edicts = getSunEdictStatus(state);
@@ -316,6 +343,8 @@ function renderDock() {
   const clock = warClock(state);
   const trialText = trialLabel(state);
   const onField = tab === 'field';
+  const coach = onField && !coachHidden && !resumePrompt ? coachStep(state) : null;
+  const strategic = coach ? '' : nextOrder();
   dock.innerHTML = `
     <div class="tabs">
       ${tabButton('field', 'Field')}
@@ -325,16 +354,20 @@ function renderDock() {
     </div>
     ${trialText ? `<p class="note trial-pill"><b>Trial:</b> ${escapeHtml(trialText)} · separate saves &amp; records</p>` : ''}
     ${onField ? resumeBanner() : ''}
+    ${laurelBanner(state)}
     ${onField ? `<p id="glance" class="glance">${escapeHtml(glanceText)}</p>` : ''}
     ${onField ? companyRoster() : ''}
     ${onField ? `<p class="aim"><b>${escapeHtml(clock.title)}</b> ${escapeHtml(clock.detail)}</p>` : ''}
-    ${onField && nextOrder() ? `<p class="note order">${escapeHtml(nextOrder())}</p>` : ''}
+    ${onField && strategic ? `<p class="note order">${escapeHtml(strategic)}</p>` : ''}
+    ${coach ? coachCard(coach, Boolean(state.selectedUnitId || state.selectedBuildingId)) : ''}
     ${onField ? fieldTab() : ''}
     ${tab === 'council' ? councilTab() : ''}
     ${tab === 'diplomacy' ? diplomacyTab() : ''}
     ${tab === 'log' ? logTab() : ''}
   `;
 }
+
+const ORDER_MARKS = { march: '➜', explore: '◈', sentry: '⛨' };
 
 function companyRoster() {
   const company = olundarCompany(state);
@@ -348,7 +381,8 @@ function companyRoster() {
       unit.hasActed ? 'spent' : 'ready',
       unit.id === state.selectedUnitId ? 'current' : '',
       unit.fortified > 0 ? 'guard' : '',
-      endArmed && !unit.hasActed ? 'owing' : '',
+      endArmed && !unit.hasActed && !unit.order ? 'owing' : '',
+      unit.order ? 'ordered' : '',
       freshCompany.has(unit.id) ? 'fresh' : '',
       near.has(unit.id) && !posted.has(unit.id) ? 'near' : '',
       posted.has(unit.id) && unit.fortified > 0 ? 'holds' : '',
@@ -360,8 +394,8 @@ function companyRoster() {
     const fresh = freshCompany.has(unit.id) ? '<span class="seat-new">new</span>' : '';
     const dawn = dawnStepFor(state, unit);
     const dawnMark = dawn ? `<span class="seat-dawn">${dawn.tiles.length}</span>` : '';
-    const dawnTitle = dawn ? ` · opens ${dawn.tiles.length}` : '';
-    return `<button type="button" class="${classes}" data-cmd="seat" data-unit="${unit.id}" title="${escapeHtml(unit.name)}${unit.fortified ? ` · guard ${unit.fortified}` : ''}${dawnTitle}">${key}${guard}${fresh}${dawnMark}<span class="seat-face">${unitPortrait(unit)}</span><em>${escapeHtml(name)}</em></button>`;
+    const dawnTitle = unit.order ? ` · ${describeOrder(state, unit)}` : dawn ? ` · could reveal ${countTiles(dawn.tiles.length)}` : '';
+    return `<button type="button" class="${classes}" data-cmd="seat" data-unit="${unit.id}" title="${escapeHtml(unit.name)}${unit.fortified ? ` · guard ${unit.fortified}` : ''}${dawnTitle}">${key}${guard}${fresh}${unit.order ? `<span class="seat-order">${ORDER_MARKS[unit.order.type] || ''}</span>` : dawnMark}<span class="seat-face">${unitPortrait(unit)}</span><em>${escapeHtml(name)}</em></button>`;
   }).join('');
   return `<div class="company">${living}${coming.map(comingSeat).join('')}</div>`;
 }
@@ -409,6 +443,10 @@ function nextOrder() {
   return strategic?.text || '';
 }
 
+function countTiles(count) {
+  return `${count} tile${count === 1 ? '' : 's'}`;
+}
+
 function selectedGlance() {
   const unit = state.units.find((item) => item.id === state.selectedUnitId);
   const building = state.buildings.find((item) => item.id === state.selectedBuildingId);
@@ -423,7 +461,8 @@ function selectedGlance() {
         : `${base} · ${besidePhrase(building)}`;
     }
     const dawn = dawnStepFor(state, unit);
-    if (dawn) return `${base} · opens ${dawn.tiles.length}`;
+    if (unit.order) return `${base} · ${describeOrder(state, unit)}`;
+    if (dawn) return `${base} · a step can reveal ${countTiles(dawn.tiles.length)}`;
     return `${base} · ${unit.x},${unit.y}`;
   }
   if (building) {
@@ -458,7 +497,7 @@ function besidePhrase(building) {
 
 function owingPhrase() {
   const company = olundarCompany(state);
-  const owing = company.filter((unit) => !unit.hasActed);
+  const owing = company.filter((unit) => !unit.hasActed && !unit.order);
   if (!owing.length) return '';
   const shown = owing.slice(0, 4).map((unit) => {
     const index = company.indexOf(unit);
@@ -644,11 +683,24 @@ function orderGlance() {
   }
   const unit = state.units.find((item) => item.id === state.selectedUnitId);
   if (!unit || unit.hasActed || unit.faction !== 'olundar') return parts.join(' · ');
+  if (armedArt?.unitId === unit.id) {
+    const foe = isVisible(state, hover.x, hover.y) ? unitAt(state, hover.x, hover.y) : null;
+    const forecast = foe ? forecastWarArt(state, unit.id, foe.id) : null;
+    if (forecast?.ok) parts.push(artSummary(forecast, unit));
+    if (armedArt.targetId && armedArt.targetId === foe?.id) parts.push('Tap again to confirm');
+    return parts.join(' · ');
+  }
+  if (canStillMove(unit) && farMarchTile(state, unit, field, hover)) {
+    const plan = board.road() || planMarch(state, unit, hover.x, hover.y);
+    if (plan) parts.push(`a march of ${plan.turns} turn${plan.turns === 1 ? '' : 's'}${armedRoad ? '. Tap again to set out' : ''}`);
+    else parts.push('no known road there');
+    return parts.join(' · ');
+  }
   if (field.has(`${hover.x},${hover.y}`)) {
     const hosts = hostsReaching(state, unit.faction, hover.x, hover.y, unit.id);
     parts.push(hosts.length ? `exposed to ${hosts.map((enemy) => enemy.name).join(', ')}` : 'covered');
     const opened = groundAStepWouldOpen(state, unit, hover.x, hover.y);
-    if (opened.length) parts.push(`${opened.length} new ground`);
+    if (opened.length) parts.push(`reveals ${countTiles(opened.length)}`);
   }
   if (isVisible(state, hover.x, hover.y)) {
     const enemy = unitAt(state, hover.x, hover.y);
@@ -743,6 +795,7 @@ function endingCard() {
       ${cause ? `<p>${escapeHtml(cause)}</p>` : ''}
       ${record ? `<p class="record"><strong>${escapeHtml(record)}</strong></p>` : ''}
       ${challengeScoreLine}
+      ${warHonors()}
       <p class="muted">${done}/${recap.milestones.length} campaign goals met · ${recap.stats.map((item) => `${escapeHtml(item.label)} ${escapeHtml(item.value)}`).slice(1).join(' · ')}</p>
       ${next.length ? `<p class="note">Next time: ${next.map(escapeHtml).join(' ')}</p>` : ''}
       <div class="demand-actions">
@@ -754,6 +807,16 @@ function endingCard() {
     </section>`;
 }
 
+function warHonors() {
+  const slain = state.laurels?.captainsSlain || 0;
+  const owned = ownedLaurels(state);
+  if (!slain && !owned.length) return '';
+  const bits = [];
+  if (slain) bits.push(`${slain} march captain${slain === 1 ? '' : 's'} felled`);
+  if (owned.length) bits.push(`laurels won: ${owned.map((laurel) => laurel.name).join(', ')}`);
+  return `<p>${escapeHtml(`${bits.join('; ')}.`.replace(/^./, (c) => c.toUpperCase()))}</p>`;
+}
+
 function fieldTab() {
   const unit = state.units.find((item) => item.id === state.selectedUnitId);
   const building = state.buildings.find((item) => item.id === state.selectedBuildingId);
@@ -761,7 +824,7 @@ function fieldTab() {
   if (!unit && !building) {
     const owed = owingPhrase();
     const line = owed ? `${owed} Press a seat, or N.` : 'The company has spent its orders.';
-    return `<section class="card"><h2>The valley holds</h2><p>${escapeHtml(line)}</p><p class="note">Books next turn: ${escapeHtml(booksLine())}.</p><p class="note">Gold pennants still owe an order. Gold steps are walks, crimson steps are exposed, and a red bracket can be struck.</p>${buildHint()}</section>`;
+    return `<section class="card"><h2>The valley holds</h2><p>${escapeHtml(line)}</p><p class="note">Books next turn: ${escapeHtml(booksLine())}.</p><p class="note">A gold pennant means a company still owes an order. Select one: gold tiles are safe steps, crimson tiles are in enemy reach, and red brackets mark foes it can strike.</p>${buildHint()}</section>`;
   }
   if (unit) return unitCard(unit);
   return buildingCard(building);
@@ -794,7 +857,7 @@ function upkeepLine(def) {
 function threatLine(unit) {
   if (unit.faction !== 'olundar') return '';
   const threats = visibleThreats(state, unit);
-  if (!threats.length) return '<p class="note">No visible host can strike this unit.</p>';
+  if (!threats.length) return '';
   const names = threats.map((enemy) => enemy.name).join(', ');
   return `<p class="note danger">In reach of ${escapeHtml(names)}.</p>`;
 }
@@ -826,29 +889,35 @@ function unitCard(unit) {
       </div>
       <ul class="stats">
         <li><b>${unit.hp}/${unit.maxHp}</b><span>Health</span></li>
-        <li><b>${def.move}</b><span>Move</span></li>
-        <li><b>${def.attack + unitRank(unit).attack + (mine && getCofferOrderStatus(state).activeLabel ? 2 : 0)}</b><span>Attack</span></li>
+        <li><b>${mine ? effectiveMoveRange(state, unit) : def.move}</b><span>Move</span></li>
+        <li><b>${def.attack + unitRank(unit).attack + (unit.captain?.attack || 0) + (mine && getCofferOrderStatus(state).activeLabel ? 2 : 0)}</b><span>Attack</span></li>
         <li><b>${def.range}</b><span>Range</span></li>
       </ul>
       <div class="bar"><span style="width:${Math.round(100 * unit.hp / unit.maxHp)}%"></span></div>
-      ${rankLine(unit)}
-      <p>${escapeHtml(def.text)}</p>
-      ${upkeepLine(def)}
-      ${rally ? `<p class="note">${escapeHtml(rally)}</p>` : ''}
+      ${unit.captain ? captainNote(unit) : ''}
+      ${threatLine(unit)}
+      ${mine && unit.order ? `<p class="note order-line"><b>${escapeHtml(describeOrder(state, unit))}</b></p>` : ''}
       ${unit.fortified > 0 ? `<p class="note">${held ? `Holds ${escapeHtml(held.name)} until this unit moves or strikes.` : 'Fortified. The guard holds until this unit moves or strikes.'}</p>` : ''}
       ${stoodNote(unit)}
-      ${threatLine(unit)}
-      ${mine && !unit.hasActed && unit.moved ? '<p class="note">Marched this turn. A red bracket can still be struck, or fortify to end its order.</p>' : ''}
-      ${mine && !unit.hasActed && !unit.moved ? `<p class="note">The pennant means this order is still open. Crimson steps are exposed. A red bracket can be struck${def.tags.includes('mounted') ? '. Riding 2 or more tiles before striking charges for +2' : ''}.</p>` : ''}
-      ${buildType ? `<p class="note">The chip is the yield once the holding stands. Gold brackets mark richer ground. A red wash will not take it.</p>` : ''}
+      ${buildType ? `<p class="note">Green brackets are open sites and gold ones are richer ground. The number is what the site will yield each turn.</p>` : ''}
       ${mine && !unit.hasActed && state.status === 'playing' ? strikeTargetsBlock(unit) : ''}
       <div class="actions">
+        ${buildType ? `<button type="button" data-cmd="cancel-build">Cancel build</button>` : ''}
+        ${mine && unit.type === 'engineer' && !unit.hasActed ? buildButtons() : ''}
         ${mine && canStillMove(unit) ? stepUpButton(unit) : ''}
         ${mine && canStillMove(unit) ? dawnButton(unit) : ''}
-        ${mine && !unit.hasActed ? `<button type="button" data-cmd="fortify">${held ? `Hold ${escapeHtml(held.name)}` : 'Fortify'}</button>` : ''}
-        ${mine && unit.type === 'engineer' && !unit.hasActed ? buildButtons() : ''}
-        ${buildType ? `<button type="button" data-cmd="cancel-build">Cancel build</button>` : ''}
+        <div class="action-pair">
+          ${mine && !unit.hasActed ? `<button type="button" data-cmd="fortify" title="Dig in: harder to hurt until it moves or strikes (F)">${held ? `Hold ${escapeHtml(held.name)}` : 'Fortify'}</button>` : ''}
+          ${mine ? orderButtons(unit) : ''}
+        </div>
       </div>
+      ${mine && state.status === 'playing' ? warArtBlock(unit) : ''}
+      ${mine && !unit.hasActed && unit.moved ? '<p class="note">Already moved. It can still strike a foe in a red bracket, or fortify.</p>' : ''}
+      ${mine && !unit.hasActed && !unit.moved && !unit.order ? `<p class="note">Click a gold tile to move, or any known ground farther off to march there over several turns.${def.tags.includes('mounted') ? ' Riding 2 or more tiles before striking charges for +2.' : ''}</p>` : ''}
+      ${rankLine(unit)}
+      ${unit.captain ? '' : `<p class="unit-text">${escapeHtml(def.text)}</p>`}
+      ${rally ? `<p class="note">${escapeHtml(rally)}</p>` : ''}
+      ${upkeepLine(def)}
     </section>
   `;
 }
@@ -917,6 +986,60 @@ function strikeTargetsBlock(unit) {
   `;
 }
 
+function artSummary(forecast, unit) {
+  const parts = [];
+  if (forecast.damage) parts.push(forecast.lethal ? `${forecast.damage} damage, falls` : `${forecast.damage} damage, ${forecast.targetHpAfter} left`);
+  if (forecast.note && !(forecast.lethal && /falls\.$/.test(forecast.note))) parts.push(forecast.note.replace(/\.$/, ''));
+  if (forecast.counter > 0) parts.push(forecast.counter >= unit.hp ? `strikes back for ${forecast.counter}: ${unit.name} would fall` : `strikes back for ${forecast.counter}`);
+  return parts.join(' · ');
+}
+
+// Each company's one war art: what it does, who it would hit, and when it is ready again.
+function warArtBlock(unit) {
+  const art = warArtStatus(state, unit);
+  if (!art) return '';
+  const wait = art.cooldown ? `Ready again in ${art.cooldown} turn${art.cooldown === 1 ? '' : 's'}.` : '';
+  const head = `<p class="art-title"><b>${escapeHtml(art.name)}</b> <small class="muted">${wait || 'War art'}</small></p><p class="art-text">${escapeHtml(art.text)}</p>`;
+  if (!art.ready) return `<div class="art-strip spent">${head}</div>`;
+  if (art.target === 'self') {
+    const forecast = forecastWarArt(state, unit.id);
+    return `<div class="art-strip">${head}
+      <button type="button" class="art-btn" data-cmd="art-self" ${forecast.ok ? '' : 'disabled'}>${escapeHtml(art.name)}</button>
+      <small class="choice-hint">${escapeHtml(forecast.ok ? forecast.note : forecast.reason)}</small></div>`;
+  }
+  const rows = warArtTargets(state, unit)
+    .map((foe) => ({ foe, forecast: forecastWarArt(state, unit.id, foe.id) }))
+    .filter((row) => row.forecast.ok)
+    .sort((a, b) => Number(b.forecast.lethal) - Number(a.forecast.lethal) || b.forecast.damage - a.forecast.damage);
+  if (!rows.length) return `<div class="art-strip">${head}<small class="choice-hint">No foe in reach.</small></div>`;
+  const aiming = armedArt?.unitId === unit.id;
+  const fatal = (forecast) => forecast.counter >= unit.hp;
+  return `<div class="art-strip${aiming ? ' aiming' : ''}">${head}
+    <button type="button" class="art-btn" data-cmd="art-aim" aria-pressed="${aiming}">${aiming ? 'Cancel' : 'Aim on the map'}</button>
+    <div class="choice-list">${rows.slice(0, 4).map(({ foe, forecast }) => `
+      <div class="choice-row">
+        <button type="button" class="art-btn" data-cmd="art-use" data-target-id="${escapeHtml(foe.id)}">${escapeHtml(art.name)} · ${escapeHtml(foe.name)}</button>
+        <small class="choice-hint${fatal(forecast) ? ' bad' : ''}">${escapeHtml(artSummary(forecast, unit))}</small>
+      </div>`).join('')}</div></div>`;
+}
+
+function orderButtons(unit) {
+  if (unit.order) {
+    return `${unit.order.type === 'march' ? `<button type="button" data-cmd="army-march" title="Every free fighting company marches there at the pace of the slowest">Send the army too</button>` : ''}
+      <button type="button" data-cmd="stand-down">Cancel standing order</button>`;
+  }
+  if (unit.hasActed) return '';
+  return `<button type="button" data-cmd="sentry" title="Fortify every turn, and skip this company until a foe comes within 6 tiles (G)">Stand sentry</button>
+    ${canStillMove(unit) && unit.type !== 'engineer' ? '<button type="button" data-cmd="explore" title="Scout safe ground each turn until a foe is sighted (X)">Explore</button>' : ''}`;
+}
+
+function giveOrder(type) {
+  const unit = state.units.find((item) => item.id === state.selectedUnitId && item.faction === 'olundar');
+  if (!unit) return;
+  if (type === 'none' ? !unit.order : unit.hasActed) return;
+  run(standingOrderCommand(unit.id, { type }));
+}
+
 function rankLine(unit) {
   if (unit.faction === 'dead') return '';
   const rank = unitRank(unit);
@@ -955,13 +1078,13 @@ function stepUpButton(unit) {
   const building = state.buildings.find((item) => item.id === state.selectedBuildingId);
   const approach = approachFor(state, unit, building);
   if (!approach || approach.cost < 1 || !building) return '';
-  return `<button type="button" data-cmd="step-up">Step up · ${approach.cost}</button>`;
+  return `<button type="button" data-cmd="step-up">Move beside ${escapeHtml(building.name)} · ${approach.cost}</button>`;
 }
 
 function dawnButton(unit) {
   const dawn = dawnStepFor(state, unit);
   if (!dawn) return '';
-  return `<button type="button" data-cmd="dawn">Open ${dawn.tiles.length}</button>`;
+  return `<button type="button" data-cmd="dawn">Scout ahead · reveals ${countTiles(dawn.tiles.length)}</button>`;
 }
 
 function openDawn() {
@@ -1090,7 +1213,7 @@ function buildButtons() {
 }
 
 function buildHint() {
-  return buildType ? '<p class="note">The chip is the yield once the holding stands. Gold brackets mark richer ground. A red wash will not take it.</p>' : '';
+  return buildType ? '<p class="note">Green brackets are open sites and gold ones are richer ground. The number is what the site will yield each turn.</p>' : '';
 }
 
 function standingRecordText(scenarioId, difficultyId, trials = []) {
@@ -1117,6 +1240,7 @@ function councilTab() {
       ${council.priorities.map((item) => `<p>${escapeHtml(item.text)}</p>`).join('')}
       ${recordText ? `<p class="note">${escapeHtml(recordText)}</p>` : ''}
     </section>
+    ${laurelCard(state)}
     <section class="card">
       <h2>Sun decrees</h2>
       <p class="muted">${edicts.ready ? 'Ready.' : `Cooling down for ${edicts.cooldown} turn${edicts.cooldown === 1 ? '' : 's'}.`}${edicts.activeLabel ? ` Active: ${escapeHtml(edicts.activeLabel)}.` : ''}</p>
@@ -1504,7 +1628,41 @@ function onDockClick(event) {
     run(attackCommand(unit.id, targetId, kind));
     return;
   }
-  if (cmd === 'fortify') fortifySelected();
+  if (cmd === 'open-laurel') {
+    openLaurelDraft();
+    return;
+  }
+  if (cmd === 'coach-off') {
+    coachHidden = true;
+    writeStorage(COACH_KEY, '1');
+    notice('Tips hidden. The guide (?) brings them back.', 'info');
+    renderDock();
+    return;
+  }
+  if (cmd === 'coach-go') {
+    coachGo(button.dataset.step);
+    return;
+  }
+  if (cmd === 'art-aim') {
+    armedArt = armedArt ? null : { unitId: state.selectedUnitId };
+    buildType = null;
+    playAudioCue('select');
+    renderDock();
+    paint();
+    return;
+  }
+  if (cmd === 'art-use' || cmd === 'art-self') {
+    run(warArtCommand(state.selectedUnitId, button.dataset.targetId || null));
+    return;
+  }
+  if (cmd === 'army-march') {
+    const lead = state.units.find((unit) => unit.id === state.selectedUnitId);
+    if (lead?.order?.type === 'march') run(armyMarchCommand(lead.id, lead.order.x, lead.order.y));
+    return;
+  }
+  if (cmd === 'sentry' || cmd === 'explore') giveOrder(cmd);
+  else if (cmd === 'stand-down') giveOrder('none');
+  else if (cmd === 'fortify') fortifySelected();
   else if (cmd === 'step-up') stepUp();
   else if (cmd === 'dawn') openDawn();
   else if (cmd === 'seat') takeSeat(button.dataset.unit);
@@ -1572,6 +1730,8 @@ function onPointerDown(event) {
 }
 
 function clearArmedStrike() {
+  armedArt = null;
+  armedRoad = null;
   if (touchInspect) {
     hover = null;
     touchInspect = false;
@@ -1652,7 +1812,7 @@ function onPointerUp(event) {
   }
   const tile = board.tileAtPoint(event.clientX, event.clientY);
   pointer = null;
-  if (tile) actOnTile(tile, event.pointerType || 'mouse');
+  if (tile) actOnTile(tile, event.pointerType || 'mouse', event.shiftKey);
 }
 
 function onPointerCancel(event) {
@@ -1683,7 +1843,7 @@ function armOrAttack(selected, target, targetType, tile, pointerType) {
   run(attackCommand(selected.id, target.id, targetType));
 }
 
-function actOnTile(tile, pointerType = 'mouse') {
+function actOnTile(tile, pointerType = 'mouse', wholeArmy = false) {
   if (state.status !== 'playing') return;
   const selected = state.units.find((unit) => unit.id === state.selectedUnitId);
   if (buildType && selected?.type === 'engineer') {
@@ -1696,6 +1856,24 @@ function actOnTile(tile, pointerType = 'mouse') {
   const visibleBuilding = isVisible(state, tile.x, tile.y)
     ? state.buildings.find((building) => building.x === tile.x && building.y === tile.y && building.type !== 'road')
     : null;
+  if (armedArt && selected?.id === armedArt.unitId) {
+    const aimed = visibleUnit && forecastWarArt(state, selected.id, visibleUnit.id).ok;
+    if (aimed && pointerType === 'touch' && armedArt.targetId !== visibleUnit.id) {
+      armedArt = { ...armedArt, targetId: visibleUnit.id };
+      hover = { x: tile.x, y: tile.y };
+      playAudioCue('select');
+      renderDock();
+      paint();
+      return;
+    }
+    clearArmedStrike();
+    if (aimed) run(warArtCommand(selected.id, visibleUnit.id));
+    else {
+      renderDock();
+      paint();
+    }
+    return;
+  }
   if (selected && !selected.hasActed && visibleUnit && visibleUnit.faction !== 'olundar' && isEnemyTile(selected, visibleUnit)) {
     armOrAttack(selected, visibleUnit, 'unit', tile, pointerType);
     return;
@@ -1705,6 +1883,7 @@ function actOnTile(tile, pointerType = 'mouse') {
     return;
   }
   const hadVisual = Boolean(armedStrike || touchInspect);
+  const roadTapped = armedRoad?.x === tile.x && armedRoad?.y === tile.y;
   clearArmedStrike();
   if (visibleUnit?.faction === 'olundar') {
     state.selectedUnitId = visibleUnit.id;
@@ -1730,6 +1909,20 @@ function actOnTile(tile, pointerType = 'mouse') {
   }
   if (selected && canStillMove(selected) && board.movementField().has(`${tile.x},${tile.y}`)) {
     run(moveCommand(selected.id, tile.x, tile.y));
+    return;
+  }
+  if (selected?.faction === 'olundar' && canStillMove(selected) && farMarchTile(state, selected, board.movementField(), tile) && planMarch(state, selected, tile.x, tile.y)) {
+    if (pointerType === 'touch' && !roadTapped) {
+      armedRoad = { x: tile.x, y: tile.y };
+      hover = { x: tile.x, y: tile.y };
+      touchInspect = true;
+      tab = 'field';
+      playAudioCue('select');
+      renderDock();
+      paint();
+      return;
+    }
+    run(wholeArmy ? armyMarchCommand(selected.id, tile.x, tile.y) : standingOrderCommand(selected.id, { type: 'march', x: tile.x, y: tile.y }));
     return;
   }
   const revealedBuilding = isRevealed(state, tile.x, tile.y)
@@ -1786,8 +1979,11 @@ function run(command, options = {}) {
   clearArmedStrike();
   const stayId = options.stay ? state.selectedUnitId : null;
   const stayBuilding = options.stay ? state.selectedBuildingId : null;
-  const scouted = command.type === 'move' ? scoutMemory(state) : null;
+  const marching = command.type === 'standingOrder' || command.type === 'armyMarch';
+  const scouted = command.type === 'move' || marching ? scoutMemory(state) : null;
   const cue = motionCue(command);
+  const stood = marching ? standingPlaces() : null;
+  const drafts = state.laurels?.pending?.length || 0;
   const result = executePlayerCommand(state, command);
   endArmed = false;
   const opened = scouted && result?.ok !== false ? openedGround(state, scouted.ground) : [];
@@ -1795,13 +1991,15 @@ function run(command, options = {}) {
   let text = result?.reason || (result?.ok === false ? 'That order failed.' : 'Done.');
   if (opened.length || sighted.length || result?.ruinWhisper) {
     const extra = [];
-    if (opened.length) extra.push(`${opened.length} new ground`);
+    if (opened.length) extra.push(`${countTiles(opened.length)} revealed`);
     if (sighted.length) extra.push(`${sighted.map((unit) => unit.name).join(', ')} sighted`);
     if (result?.ruinWhisper) extra.push(result.ruinWhisper.echo ? 'a ruin whispers' : 'ruins surveyed');
     text = `${text} ${extra.join('. ')}.`;
   }
-  if (result?.ok !== false && command.type === 'attack' && result?.targetName) {
-    const extra = [result.portalReforms
+  if (result?.ok !== false && (command.type === 'attack' || (command.type === 'warArt' && result?.damage)) && result?.targetName) {
+    const extra = [result.art && !result.targetDestroyed
+      ? `${result.attackerName}: ${result.reason.replace(/\.$/, '')}. ${result.damage} damage, ${result.targetHpAfter} left`
+      : result.portalReforms
       ? `${result.attackerName} strikes ${result.targetName}, but it reforms`
       : result.targetDestroyed
         ? `${result.attackerName} destroys ${result.targetName}`
@@ -1817,6 +2015,7 @@ function run(command, options = {}) {
   } else {
     if (opened.length) board.play({ kind: 'dawn', tiles: opened, duration: 760 });
     if (sighted.length) board.play({ kind: 'sight', tiles: sighted.map((unit) => ({ x: unit.x, y: unit.y })), duration: 880 });
+    if (stood) playFriendlyMarch(stood);
     if (command.type !== 'attack') playAudioCue(audioCueForCommand(command.type, result));
     playCue(cue, result);
     if (result?.ruinWhisper) playAudioCue('whisper');
@@ -1826,13 +2025,13 @@ function run(command, options = {}) {
       state.selectedUnitId = null;
       state.selectedBuildingId = result.building.id;
       buildType = null;
-    } else if (!options.stay && !opened.length && !sighted.length) nextUnit = handOffSpentUnit();
+    } else if (!options.stay && !sighted.length && (marching || !opened.length)) nextUnit = handOffSpentUnit();
   }
-  if (options.stay && result?.ok !== false && stayId) {
+  if (options.stay && result?.ok !== false && (stayId || options.quietStay)) {
     state.selectedUnitId = stayId;
     state.selectedBuildingId = stayBuilding;
     const held = state.buildings.find((building) => building.id === stayBuilding);
-    if (held) text = `${text} Stands beside ${held.name}.`;
+    if (held && !options.quietStay) text = `${text} Stands beside ${held.name}.`;
   }
   if (nextUnit) text = `${text} ${nextUnit.name} is next.`;
   if (command.type === 'move' && result?.strikeReady) text = `${text} A foe is in reach: strike now, or fortify.`;
@@ -1844,6 +2043,7 @@ function run(command, options = {}) {
   if (state.status !== 'playing') clearAutosave(isTrialGame(state));
   paint();
   renderChrome();
+  if ((state.laurels?.pending?.length || 0) > drafts) offerLaurelSoon();
   return result;
 }
 
@@ -1896,8 +2096,23 @@ function motionCue(command) {
       tx: target.x,
       ty: target.y,
       attacker: { type: unit.type },
-      defender: { type: target.type, faction: target.faction },
+      defender: { type: target.type, faction: target.faction, captain: Boolean(target.captain), name: target.name },
       duration: 460
+    };
+  }
+  if (command.type === 'warArt' && unit) {
+    const foe = state.units.find((item) => item.id === command.payload.targetId);
+    if (!foe) return { kind: 'brace', unitId: unit.id, duration: 480 };
+    return {
+      kind: 'art',
+      unitId: unit.id,
+      foeId: foe.id,
+      fx: unit.x,
+      fy: unit.y,
+      tx: foe.x,
+      ty: foe.y,
+      attacker: { type: unit.type },
+      defender: { type: foe.type, faction: foe.faction, captain: Boolean(foe.captain), name: foe.name }
     };
   }
   if (command.type === 'fortify' && unit) return { kind: 'brace', unitId: unit.id, duration: 480 };
@@ -1905,12 +2120,66 @@ function motionCue(command) {
   return null;
 }
 
+// War arts reuse the strike's show, then add what makes each one its own.
+function playArt(cue, result) {
+  if (!result?.damage) {
+    board.play({ kind: 'mark', x: cue.tx, y: cue.ty, duration: 900 });
+    board.play({ kind: 'damage', x: cue.tx, y: cue.ty, text: 'marked', tone: 'rank', size: 0.24, duration: 1100 });
+    return;
+  }
+  const { wheel, push, splash = [] } = result;
+  if (wheel) {
+    // One ride: out toward the foe, then home to where the turn began.
+    const lunge = { x: cue.fx + (cue.tx - cue.fx) * 0.4, y: cue.fy + (cue.ty - cue.fy) * 0.4 };
+    const home = marchPath({ x: cue.fx, y: cue.fy }, wheel);
+    board.play({ kind: 'walk', unitId: cue.unitId, path: [{ x: cue.fx, y: cue.fy }, lunge, ...home], duration: 420 + home.length * 90 });
+  }
+  if (push && !result.targetDestroyed) {
+    board.play({ kind: 'walk', unitId: cue.foeId, path: [{ x: cue.tx, y: cue.ty }, push], duration: 340 });
+  }
+  const ranged = Math.abs(cue.fx - cue.tx) + Math.abs(cue.fy - cue.ty) > 1;
+  for (const hit of splash) {
+    const delay = ranged ? 380 : 120;
+    board.play({ kind: 'impact', x: hit.x, y: hit.y, duration: 480, delay });
+    board.play({ kind: 'damage', x: hit.x, y: hit.y, text: `−${hit.damage}`, duration: 900, delay });
+    if (hit.lethal) board.play({ kind: 'fall', type: hit.type, faction: hit.faction, x: hit.x, y: hit.y, duration: 640, delay, ghost: true });
+  }
+  playCue({ ...cue, kind: 'strike', duration: 460, still: Boolean(wheel) }, result);
+  if (result.pins && !result.targetDestroyed) {
+    board.play({ kind: 'damage', x: cue.tx, y: cue.ty, text: 'pinned', tone: 'rank', size: 0.22, lift: 0.05, duration: 1300, delay: 520 });
+  }
+}
+
+function standingPlaces() {
+  return state.units.filter((unit) => unit.faction === 'olundar').map((unit) => ({ id: unit.id, x: unit.x, y: unit.y }));
+}
+
+// The road a company really walked, traced through its own reach from where it stood.
+function legPath(from, unit) {
+  const ghost = { ...unit, x: from.x, y: from.y, moved: false, hasActed: false };
+  const path = traceMovePath(movementField(state, ghost), ghost, unit.x, unit.y);
+  return path.length > 1 ? path : marchPath(from, unit);
+}
+
+function playFriendlyMarch(before) {
+  for (const from of before) {
+    const unit = state.units.find((item) => item.id === from.id);
+    if (!unit || (unit.x === from.x && unit.y === from.y)) continue;
+    const path = legPath(from, unit);
+    board.play({ kind: 'walk', unitId: unit.id, path, duration: Math.min(980, 220 + path.length * 110) });
+  }
+}
+
 function playCue(cue, result) {
   if (!cue) return;
+  if (cue.kind === 'art') {
+    playArt(cue, result);
+    return;
+  }
   if (cue.kind === 'strike') {
     const ranged = Math.abs(cue.fx - cue.tx) + Math.abs(cue.fy - cue.ty) > 1;
     const land = ranged ? 300 : 0;
-    board.play(cue);
+    if (!cue.still) board.play(cue);
     if (ranged) board.play({ kind: 'volley', fromX: cue.fx, fromY: cue.fy, x: cue.tx, y: cue.ty, faction: 'olundar', duration: 320 });
     board.play({ kind: 'impact', x: cue.tx, y: cue.ty, duration: 540, delay: land });
     playAudioCue('attack');
@@ -1926,6 +2195,9 @@ function playCue(cue, result) {
     }
     if (result?.targetDestroyed && cue.defender?.type === 'lichBoss') {
       board.play({ kind: 'banner', title: 'Vorgath falls', subtitle: 'The Bone Portal can now be broken', tone: 'good', duration: 2600, delay: land + 300 });
+    }
+    if (result?.targetDestroyed && cue.defender?.captain) {
+      board.play({ kind: 'banner', title: `${cue.defender.name} falls`, subtitle: 'The march loses its captain', tone: 'good', duration: 1900, delay: land + 200 });
     }
     if (result?.counterDamage > 0) {
       board.play({ kind: 'impact', x: cue.fx, y: cue.fy, duration: 480, delay: 360 });
@@ -1955,7 +2227,7 @@ function playRewards(result, tx, ty, fx, fy, delay = 0) {
 
 function handOffSpentUnit() {
   const current = state.units.find((unit) => unit.id === state.selectedUnitId);
-  if (!current?.hasActed) return null;
+  if (!current?.hasActed && !current?.order) return null;
   const next = nextReadyOlundarUnit(state, current.id);
   if (!next) return null;
   state.selectedUnitId = next.id;
@@ -1986,11 +2258,12 @@ function playEnemyMarch(before, events = []) {
   for (const unit of state.units) {
     const prev = before.find((item) => item.id === unit.id);
     if (!prev || (prev.x === unit.x && prev.y === unit.y)) continue;
-    const path = marchPath(prev, unit);
+    const ours = unit.faction === 'olundar';
+    const path = ours ? legPath(prev, unit) : marchPath(prev, unit);
     const duration = Math.min(1100, 200 + path.length * 80);
     board.play({ kind: 'walk', unitId: unit.id, path, duration });
     if (isVisible(state, unit.x, unit.y) || isVisible(state, prev.x, prev.y)) walkEnd = Math.max(walkEnd, duration);
-    moves.push({ x: prev.x, y: prev.y, nx: unit.x, ny: unit.y });
+    if (!ours) moves.push({ x: prev.x, y: prev.y, nx: unit.x, ny: unit.y });
   }
   const deaths = playEnemyStrikes(events, walkEnd);
   for (const prev of before) {
@@ -2065,6 +2338,7 @@ function turnBanner(events) {
   const march = events.find((event) => event.kind === 'march');
   const surge = events.find((event) => event.kind === 'surge');
   const raid = events.find((event) => event.kind === 'raid');
+  const captain = events.find((event) => event.kind === 'captain');
   const lost = events.filter((event) => event.kind === 'strike' && event.targetFaction === 'olundar' && event.targetKind === 'unit' && event.lethal).length;
   let subtitle = '';
   let tone = 'info';
@@ -2072,11 +2346,16 @@ function turnBanner(events) {
   if (broken) {
     subtitle = 'The marches falter. No more dead will rise';
     tone = 'good';
+  } else if (captain) {
+    subtitle = `${captain.name} falls. A laurel is won`;
+    tone = 'good';
   } else if (surge) {
     subtitle = `The march surges: ${surge.count} dead strike together`;
     tone = 'danger';
   } else if (march) {
-    subtitle = `The Hollow Crown sends ${march.count} dead against ${march.targetName || 'the capital'}`;
+    subtitle = march.captain
+      ? `${march.captain} leads ${march.count} dead against ${march.targetName || 'the capital'}`
+      : `The Hollow Crown sends ${march.count} dead against ${march.targetName || 'the capital'}`;
     tone = 'danger';
   } else if (raid) {
     subtitle = 'Barrow-dead claw free';
@@ -2177,7 +2456,8 @@ function requestEndTurn() {
   const halls = state.buildings
     .filter((building) => building.turnsLeft <= 0 && building.queue?.[0]?.turnsLeft === 1)
     .map((building) => ({ x: building.x, y: building.y, type: building.queue[0].unitType, faction: building.faction }));
-  endTurn(state);
+  const drafts = state.laurels?.pending?.length || 0;
+  const halts = endTurnWithOrders(state);
   const events = Array.isArray(state.turnEvents) ? state.turnEvents.slice() : [];
   const watch = playEnemyMarch(before, events);
   playCollapses(standing, events);
@@ -2204,7 +2484,7 @@ function requestEndTurn() {
   const arrival = arrivalLine(arrived);
   const works = worksLine(rising);
   const advance = marched ? `Turn ${state.turn}. ${marched} hosts advance.` : `Turn ${state.turn}.`;
-  const bits = [advance];
+  const bits = [advance, ...halts.slice(0, 2).map((item) => item.text)];
   const night = nightReport(events);
   if (night) bits.push(`${night.replace(/^./, (c) => c.toUpperCase())}.`);
   if (events.some((event) => event.kind === 'raid')) bits.push('Barrow-dead rise.');
@@ -2216,7 +2496,14 @@ function requestEndTurn() {
   if (state.status === 'won') playAudioCue('triumph');
   else if (state.status === 'lost' || events.some((event) => ['raid', 'march', 'surge'].includes(event.kind))) playAudioCue('warning');
   else playAudioCue('turn');
+  // A company that dropped its standing order needs the player more than anything else.
+  const halted = halts.map((item) => state.units.find((unit) => unit.id === item.unitId)).find(Boolean);
+  if (halted) {
+    state.selectedUnitId = halted.id;
+    state.selectedBuildingId = null;
+  }
   if (watch) board.ensureVisible(watch.x, watch.y);
+  else if (halted) board.ensureVisible(halted.x, halted.y);
   else if (arrived.some((unit) => unit.faction === 'olundar')) {
     const muster = arrived.find((unit) => unit.faction === 'olundar');
     board.ensureVisible(muster.x, muster.y);
@@ -2239,6 +2526,7 @@ function requestEndTurn() {
   ledgerPulse = new Set();
   freshCompany = new Set();
   paint();
+  if ((state.laurels?.pending?.length || 0) > drafts) offerLaurelSoon(1900);
 }
 
 function worksLine(ids) {
@@ -2351,7 +2639,7 @@ function undoLastOrder(redo = false) {
 
 function onKey(event) {
   if (event.key === 'Escape' && !modal.hidden) {
-    modal.hidden = true;
+    closeModal();
     event.preventDefault();
     return;
   }
@@ -2393,12 +2681,31 @@ function onKey(event) {
     event.preventDefault();
     return;
   }
-  if (event.key === 'e' || event.key === 'E') requestEndTurn();
+  if (event.key === 'x' || event.key === 'X') {
+    giveOrder('explore');
+    return;
+  }
+  if (event.key === 'g' || event.key === 'G') {
+    giveOrder('sentry');
+    return;
+  }
+  if (event.key === 'e' || event.key === 'E') {
+    if (event.repeat) return;
+    // Shift+E ends the turn at once, idle companies or not.
+    if (event.shiftKey) endArmed = true;
+    requestEndTurn();
+  }
   else if (event.key === 'n' || event.key === 'N') selectNext();
   else if (event.key === 'Escape') {
+    // First press drops whatever is being aimed or placed, the next one the selection.
+    const busy = armedArt || armedStrike || armedRoad || buildType || endArmed;
     clearArmedStrike();
     buildType = null;
     endArmed = false;
+    if (!busy) {
+      state.selectedUnitId = null;
+      state.selectedBuildingId = null;
+    }
     renderChrome();
     paint();
   } else if (event.key === 'ArrowLeft') board.pan(-1, 0);
@@ -2456,6 +2763,95 @@ function saveAudioMixer() {
   writeStorage(AUDIO_MIXER_KEY, JSON.stringify(getBusVolumes()));
 }
 
+function openTitle() {
+  modal.innerHTML = titleHtml(resumePrompt);
+  modal.hidden = false;
+  modal.classList.add('at-title');
+  modal.querySelector('.primary')?.focus({ preventScroll: true });
+}
+
+function closeModal() {
+  modal.hidden = true;
+  modal.classList.remove('at-title');
+}
+
+function onTitleChoice(choice) {
+  closeModal();
+  if (choice === 'continue') {
+    const auto = resumePrompt;
+    resumePrompt = null;
+    if (!auto?.data || !loadSavedSnapshot(auto.data, `Autosave · ${auto.name}`)) {
+      clearAutosave(false);
+      renderDock();
+    }
+  } else if (choice === 'begin') {
+    renderChrome();
+    paint();
+  } else if (choice === 'new') openNewGame();
+  else if (choice === 'load') openLoad();
+  else if (choice === 'guide') openGuide();
+}
+
+let laurelTimer = 0;
+// Let the killing blow land on screen before the draft covers the map.
+function offerLaurelSoon(delay = 1300) {
+  window.clearTimeout(laurelTimer);
+  const campaign = state;
+  laurelTimer = window.setTimeout(() => {
+    if (state !== campaign || !modal.hidden || state.status !== 'playing') return;
+    openLaurelDraft();
+  }, reducedMotion() ? 200 : delay);
+}
+
+function reducedMotion() {
+  return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+}
+
+function openLaurelDraft() {
+  if (!pendingLaurel(state)) return;
+  dismissNotice();
+  clearArmedStrike();
+  activePointers.clear();
+  pinch = null;
+  pointer = null;
+  modal.innerHTML = laurelDraftHtml(state);
+  modal.hidden = false;
+  playAudioCue('glory');
+}
+
+function coachGo(stepId) {
+  const own = (test) => state.units.filter((unit) => unit.faction === 'olundar' && test(unit));
+  const pick = (type) => own((unit) => unit.type === type && !unit.hasActed)[0] || own((unit) => unit.type === type)[0];
+  if (stepId === 'iron') {
+    const route = getIronRoute(state);
+    const engineer = pick('engineer');
+    if (engineer) takeSeat(engineer.id);
+    if (Number.isFinite(route.x)) {
+      board.glideTo(route.x, route.y);
+      board.play({ kind: 'mark', x: route.x, y: route.y, duration: 1200 });
+      return;
+    }
+    if (engineer) return;
+  }
+  if (stepId === 'training') {
+    const halls = state.buildings.filter((b) => b.faction === 'olundar' && b.turnsLeft <= 0 && BUILDING_TYPES[b.type]?.trains?.length);
+    const hall = halls.find((b) => b.type === 'barracks') || halls[0];
+    if (!hall) return;
+    clearArmedStrike();
+    state.selectedBuildingId = hall.id;
+    state.selectedUnitId = null;
+    buildType = null;
+    board.ensureVisible(hall.x, hall.y);
+    board.play({ kind: 'mark', x: hall.x, y: hall.y, duration: 900 });
+    playAudioCue('select');
+    renderChrome();
+    paint();
+    return;
+  }
+  const unit = pick(stepId === 'engineer' ? 'engineer' : 'scout') || own(() => true)[0];
+  if (unit) takeSeat(unit.id);
+}
+
 function openGuide() {
   dismissNotice();
   activePointers.clear();
@@ -2474,20 +2870,17 @@ function openGuide() {
     <form class="dialog" id="guideDialog">
       <h2>War table guide</h2>
       <section class="guide-sec">
-        <h3>Audio &amp; soundscape</h3>
-        <label class="trial-opt">
-          <input type="checkbox" id="guideAudioOn" ${enabled ? 'checked' : ''} />
-          <span><b>Sound enabled</b> <small class="muted">Command cues, terrain ambience &amp; war music</small></span>
-        </label>
-        <div class="mixer-grid">
-          ${rows.map((row) => `
-            <label class="mixer-row">
-              <span>${row.label}</span>
-              <input type="range" min="0" max="100" step="1" value="${row.value}" data-bus="${row.id}" aria-label="${row.label} volume" />
-              <output data-bus-out="${row.id}">${row.value}%</output>
-            </label>
-          `).join('')}
-        </div>
+        <h3>Controls &amp; shortcuts</h3>
+        <p class="guide-keys"><b>Mouse:</b> click a company, then a gold tile to move or a red-bracketed foe to strike. Click known ground farther off to march there over several turns; hold <kbd>Shift</kbd> to send the whole army.</p>
+        <p class="guide-keys"><b>Touch:</b> the first tap on a foe or a far tile previews it, the second confirms. Pinch to zoom. Tap <kbd>!</kbd> for enemy reach.</p>
+        <p class="guide-keys"><b>Keys:</b> <kbd>N</kbd> next unit · <kbd>1–9</kbd> seats · <kbd>F</kbd> fortify · <kbd>G</kbd> stand sentry · <kbd>X</kbd> explore · <kbd>T</kbd> danger zone · <kbd>E</kbd>×2 or <kbd>Shift+E</kbd> end turn · <kbd>Esc</kbd> cancel or deselect · <kbd>Ctrl/Cmd+Z</kbd> undo · <kbd>Ctrl/Cmd+S</kbd> save · <kbd>?</kbd> guide.</p>
+      </section>
+      <section class="guide-sec">
+        <h3>Fighting well</h3>
+        <p class="guide-keys"><b>Pincer:</b> a melee blow lands for +2 when a friend stands on the foe's far side. The dead can do it to you.</p>
+        <p class="guide-keys"><b>War arts:</b> every company knows one. It takes the place of a strike and then needs a few turns to recover.</p>
+        <p class="guide-keys"><b>Captains:</b> each march follows a named captain under a red crown who strengthens the dead around it. Fell it and you choose a laurel, a strength that lasts the campaign.</p>
+        <p class="guide-keys"><b>Standing orders:</b> marching, exploring, and sentry companies act when you end the turn. They stop and ask for you when a foe draws near.</p>
       </section>
       <section class="guide-sec">
         <h3>Minimap legend</h3>
@@ -2505,12 +2898,24 @@ function openGuide() {
         </div>
       </section>
       <section class="guide-sec">
-        <h3>Controls &amp; shortcuts</h3>
-        <p class="guide-keys"><b>Touch:</b> 1st tap on foe previews strike, 2nd tap strikes · tap distant foe to inspect · two-finger pinch zooms · tap <kbd>!</kbd> for enemy reach.</p>
-        <p class="guide-keys"><b>Keys:</b> <kbd>N</kbd> next unit · <kbd>1–9</kbd> seats · <kbd>F</kbd> fortify · <kbd>T</kbd> danger zone · <kbd>E</kbd>×2 end turn · <kbd>Ctrl/Cmd+Z</kbd> undo · <kbd>Ctrl/Cmd+S</kbd> save · <kbd>?</kbd> guide.</p>
+        <h3>Audio &amp; soundscape</h3>
+        <label class="trial-opt">
+          <input type="checkbox" id="guideAudioOn" ${enabled ? 'checked' : ''} />
+          <span><b>Sound enabled</b> <small class="muted">Command cues, terrain ambience &amp; war music</small></span>
+        </label>
+        <div class="mixer-grid">
+          ${rows.map((row) => `
+            <label class="mixer-row">
+              <span>${row.label}</span>
+              <input type="range" min="0" max="100" step="1" value="${row.value}" data-bus="${row.id}" aria-label="${row.label} volume" />
+              <output data-bus-out="${row.id}">${row.value}%</output>
+            </label>
+          `).join('')}
+        </div>
       </section>
       <div class="actions">
         <button type="button" class="primary" data-close="1">Close</button>
+        ${coachHidden ? '<button type="button" data-coach-on="1">Show opening tips again</button>' : ''}
       </div>
     </form>
   `;
@@ -2649,7 +3054,7 @@ function loadSavedSnapshot(rawData, label) {
   activePointers.clear();
   pinch = null;
   pointer = null;
-  modal.hidden = true;
+  closeModal();
   tab = 'field';
   logFilter = 'all';
   resumePrompt = null;
@@ -2766,7 +3171,7 @@ function startNewCampaign({ scenarioId, difficultyId, seed, trials }) {
   buildType = null;
   clearArmedStrike();
   endArmed = false;
-  modal.hidden = true;
+  closeModal();
   getCommandHistory().clear();
   board.clearMotion();
   const city = state.buildings.find((building) => building.faction === 'olundar' && building.type === 'city');
@@ -2898,13 +3303,30 @@ function campaignSeedFor(scenario, mapChoice, typed) {
 
 function onModalClick(event) {
   if (event.target === modal) {
-    modal.hidden = true;
+    closeModal();
     return;
   }
   const button = event.target.closest?.('button');
   if (!button) return;
   if (button.dataset.close) {
-    modal.hidden = true;
+    closeModal();
+    return;
+  }
+  if (button.dataset.title) {
+    onTitleChoice(button.dataset.title);
+    return;
+  }
+  if (button.dataset.laurel) {
+    closeModal();
+    run(laurelCommand(button.dataset.laurel), { stay: true, quietStay: true });
+    if (pendingLaurel(state)) offerLaurelSoon(700);
+    return;
+  }
+  if (button.dataset.coachOn) {
+    coachHidden = false;
+    removeStorage(COACH_KEY);
+    closeModal();
+    renderDock();
     return;
   }
   const deleteAutoKind = button.dataset.deleteAutosave;
@@ -2988,12 +3410,4 @@ function notice(text, tone = 'info') {
   window.clearTimeout(notice.timer);
   const duration = Math.max(2400, Math.min(5800, 1400 + String(text || '').length * 32));
   notice.timer = window.setTimeout(() => toast.classList.remove('show'), duration);
-}
-
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
 }

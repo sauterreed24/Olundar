@@ -341,14 +341,19 @@ button.primary, button.armed {
 
 .tabs { margin-bottom: 0.7rem; }
 
+.tabs { flex-wrap: nowrap; }
+
 .tabs button {
   position: relative;
+  flex: 1 1 auto;
+  justify-content: center;
+  padding-inline: 0.4rem;
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
   font-family: var(--sans);
-  font-size: 0.78rem;
-  letter-spacing: 0.06em;
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
 }
 
@@ -555,11 +560,13 @@ button.primary, button.armed {
 
 .unit-head {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr);
+  grid-template-columns: 64px minmax(0, 1fr);
   gap: 0.75rem;
   align-items: center;
-  margin-bottom: 0.65rem;
+  margin-bottom: 0.55rem;
 }
+
+.unit-head .portrait-plate { transform: scale(0.667); transform-origin: top left; margin: 0 -32px -37px 0; }
 
 .company {
   display: grid;
@@ -647,6 +654,25 @@ button.primary, button.armed {
 .company button.current.guard {
   box-shadow: 0 0 0 1px #e2b15a, inset 0 -3px 0 #c9853a, inset 0 0 0 99px rgba(226, 177, 90, 0.16);
 }
+
+.company button.ordered {
+  opacity: 0.78;
+  border-style: dashed;
+}
+
+.company button.ordered.current { opacity: 1; }
+
+.company .seat-order {
+  position: absolute;
+  top: 0.14rem;
+  right: 0.22rem;
+  z-index: 1;
+  font-size: 0.72rem;
+  line-height: 1;
+  color: #8f2418;
+}
+
+.company button.guard .seat-order { top: 0.95rem; }
 
 .company button.owing {
   border-color: #e2b15a;
@@ -1157,4 +1183,171 @@ button.primary, button.armed {
   font-family: var(--sans);
   font-size: 0.72rem;
   font-weight: 700;
+}
+
+.order-line { color: #6a3418; }
+.unit-card .actions { margin-top: 0.55rem; }
+
+/* War arts: one per company, set apart from ordinary strikes by an ochre rule. */
+.art-strip {
+  margin: 0.45rem 0 0.6rem;
+  padding: 0.45rem 0 0 0.6rem;
+  border-left: 3px solid #c78620;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.card .art-strip p { margin: 0; }
+.art-strip.spent { opacity: 0.66; border-left-color: rgba(90, 58, 28, 0.35); }
+.art-title b { font-size: 0.95rem; }
+.card .art-text { font-family: var(--sans); font-size: 0.8rem; line-height: 1.35; }
+.art-strip button { text-align: left; }
+.art-strip.aiming { background: rgba(226, 177, 90, 0.16); }
+
+.card.coach {
+  border-color: rgba(165, 107, 40, 0.5);
+  background: linear-gradient(180deg, #fff6de, #f6e6c2);
+}
+
+.card.coach h3 { font-size: 1.05rem; margin: 0; }
+.card.coach p { font-size: 0.88rem; margin: 0.2rem 0 0.55rem; }
+
+.coach-pips { display: inline-flex; gap: 0.25rem; flex: none; }
+.coach-pips i {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  border: 1.5px solid #a56b28;
+}
+.coach-pips i.done { background: #a56b28; }
+
+.card.laurel-banner {
+  border-color: #c78620;
+  background: linear-gradient(180deg, #fff3cf, #f3dda6);
+}
+.card.laurel-banner p { margin: 0 0 0.5rem; font-size: 0.9rem; }
+
+.laurel-seal {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  font-size: 1.25rem;
+  line-height: 1;
+  color: #fff1c4;
+  background: #8f2418;
+  box-shadow: inset 0 0 0 2px #f0c866;
+}
+.valley .laurel-seal, .laurel-seal.valley { background: #3f6a2c; }
+.sun .laurel-seal, .laurel-seal.sun { background: #a16207; }
+
+.laurel-list { list-style: none; margin: 0.4rem 0; padding: 0; display: grid; gap: 0.5rem; }
+.laurel-list li { display: flex; gap: 0.6rem; align-items: center; }
+.laurel-list .laurel-seal { width: 2rem; height: 2rem; font-size: 1rem; }
+.laurel-list b { display: block; font-size: 0.92rem; }
+.laurel-list small { display: block; font-family: var(--sans); font-size: 0.76rem; line-height: 1.3; color: var(--muted); }
+
+.dialog.laurel-draft { width: min(46rem, 100%); padding: 1.3rem; text-align: center; }
+.laurel-draft h2 { margin: 0; font-size: 1.7rem; }
+.laurel-draft p { margin: 0; }
+.laurel-cause { color: var(--danger); font-size: 1.02rem; }
+.laurel-hand { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.7rem; margin: 0.3rem 0; animation: laurel-deal 0.35s ease-out; }
+
+/* The hand cannot be picked from in its first moments, so a click meant for the map
+   does not choose a laurel by accident. */
+@keyframes laurel-deal {
+  from { opacity: 0; transform: translateY(0.6rem); pointer-events: none; }
+  99% { pointer-events: none; }
+  to { opacity: 1; transform: none; pointer-events: auto; }
+}
+
+.laurel-pick {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 0.6rem;
+  padding: 1rem 0.8rem;
+  text-align: center;
+}
+.laurel-pick:hover, .laurel-pick:focus-visible { outline: 2px solid #c78620; outline-offset: 1px; }
+.laurel-body { display: grid; gap: 0.3rem; font-family: var(--sans); font-size: 0.84rem; line-height: 1.38; font-weight: 400; }
+.laurel-body b { font-family: var(--serif); font-size: 1.08rem; }
+.laurel-school { color: var(--muted); }
+.laurel-body em { color: var(--muted); font-size: 0.78rem; }
+
+.modal.at-title { background: rgba(16, 10, 8, 0.72); }
+.dialog.title-card { width: min(33rem, 100%); padding: 0; gap: 0; border-color: #f0c866; }
+
+.title-scene {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  height: 9.5rem;
+  padding: 0 1.1rem;
+  background: linear-gradient(90deg, #d9a441 0%, #b0532a 42%, #4a1a1c 60%, #1c2420 100%);
+  overflow: hidden;
+}
+.title-host { display: flex; align-items: flex-end; }
+.title-host.living { transform: scaleX(-1); flex-direction: row-reverse; }
+.title-figure {
+  width: 78px;
+  height: 104px;
+  margin: 0 -0.55rem;
+  background: url("../../assets/sprites/unit-atlas.png") calc(var(--frame) * -78px) 0 / calc(78px * 11) 104px no-repeat;
+  filter: drop-shadow(0 4px 5px rgba(0, 0, 0, 0.4));
+}
+.title-figure:nth-child(2) { transform: scale(1.2); transform-origin: bottom center; z-index: 1; }
+
+.title-words { padding: 1.1rem 1.3rem 0.2rem; }
+.title-words h1 { margin: 0; font-size: 2.7rem; line-height: 1; letter-spacing: -0.01em; }
+.title-tag { margin: 0.45rem 0 0; font-size: 1.12rem; color: #8f2418; }
+.title-brief { margin: 0.5rem 0 0; line-height: 1.45; color: var(--muted); }
+.title-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.45rem; padding: 1rem 1.3rem 1.3rem; }
+.title-actions .primary, .title-actions [data-title="begin"] { grid-column: 1 / -1; }
+.title-actions .primary { padding: 0.8rem; font-size: 1.05rem; }
+
+@media (max-width: 620px) {
+  .laurel-hand { grid-template-columns: 1fr; gap: 0.45rem; }
+  .laurel-pick { grid-template-columns: auto minmax(0, 1fr); justify-items: start; text-align: left; padding: 0.6rem; }
+  .laurel-body em { display: none; }
+  .dialog.laurel-draft { padding: 0.9rem; gap: 0.45rem; }
+  .laurel-draft h2 { font-size: 1.35rem; }
+  .title-scene { height: 7.5rem; padding: 0 0.7rem; }
+  .title-figure { margin: 0 -1.1rem; }
+  .title-words h1 { font-size: 2.2rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .laurel-hand { animation-duration: 0.01s; }
+}
+
+.action-pair { display: grid; grid-template-columns: repeat(3, minmax(0, auto)); gap: 0.4rem; }
+.action-pair:empty { display: none; }
+.actions .action-pair button { text-align: center; padding-inline: 0.4rem; font-size: 0.9rem; }
+.card .unit-text { font-size: 0.92rem; }
+
+.coach-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin: 0 0 0.6rem;
+  padding: 0.35rem 0.45rem 0.35rem 0.65rem;
+  background: #fdf0cc;
+  border-left: 3px solid #a56b28;
+  font-size: 0.88rem;
+}
+.coach-line button { flex: none; padding: 0.25rem 0.6rem; font-size: 0.8rem; }
+
+/* Small laptops: the ledger keeps every store in sight before the motto. */
+@media (min-width: 861px) and (max-width: 1360px) {
+  .bar .brand small { display: none; }
+  .bar .brand { min-width: 0; }
+  .bar .resources { gap: 0.2rem; }
+  .bar .resources .res { padding-inline: 0.25rem; gap: 0.2rem; }
+  .bar .resources em { letter-spacing: 0.02em; }
+  .bar-actions { gap: 0.2rem; }
+  .bar-actions button { padding-inline: 0.34rem; }
 }

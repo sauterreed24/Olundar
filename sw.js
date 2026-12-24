@@ -60,6 +60,7 @@ const APP_SHELL_ASSETS = [
   "./src/style.css",
   "./src/play/main.js",
   "./src/play/board.js",
+  "./src/play/panels.js",
   "./src/play/play.css",
   "./node_modules/pixi.js/dist/pixi.min.mjs"
 ];
