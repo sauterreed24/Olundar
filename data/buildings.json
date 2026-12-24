@@ -19,7 +19,7 @@
       "stone": 1,
       "influence": 1
     },
-    "text": "Seat of Olundar. Produces scouts and engineers, stores population, and shoots the nearest dead each night."
+    "text": "Seat of Olundar. Produces scouts and engineers, stores population, and projects vision."
   },
   "farm": {
     "id": "farm",
@@ -183,7 +183,7 @@
     ],
     "trains": [],
     "income": {},
-    "text": "Sees far through the fog and shoots the nearest dead each night."
+    "text": "Sees far through the fog. Raised by Olundar, it also shoots the nearest dead each night."
   },
   "wall": {
     "id": "wall",

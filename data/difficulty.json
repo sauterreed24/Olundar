@@ -149,7 +149,7 @@
   "hollowCrown": {
     "id": "hollowCrown",
     "name": "Hollow Crown",
-    "text": "The Deadwalkers surge early. Marchers are bound to the Crown: +4 HP and +2 attack.",
+    "text": "The Deadwalkers surge early. Marchers are bound to the Crown: +2 HP and +1 attack.",
     "resourceDelta": {
       "food": -16,
       "wood": -12,

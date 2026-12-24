@@ -238,7 +238,9 @@ function boot() {
 
 function syncSoundscape(inCombatHint = false) {
   const camp = getDeadwalkerCampaign(state);
-  const marchCountdown = camp.broken
+  const marchCountdown = camp.lastMarch || camp.breaking
+    ? 1
+    : camp.broken
     ? 99
     : Math.min(camp.turnsToMarch ?? 99, camp.waves?.length ? 1 : 99, camp.raid ? 1 : 99);
   const underThreat = state.status === 'playing'
@@ -1166,7 +1168,7 @@ function buildingCard(building) {
   if (!mine) {
     if (building.type === 'portal') {
       intel = state.flags.bossSlain
-        ? '<p class="note"><b>Vorgath is dead.</b> Destroy the Bone Portal to win. Until then it keeps pouring out dead.</p>'
+        ? `<p class="note"><b>Vorgath is dead.</b> Destroy the Bone Portal to win.${getDeadwalkerCampaign(state).lastMarch || getDeadwalkerCampaign(state).breaking ? ' Until then it keeps pouring out dead.' : ''}</p>`
         : '<p class="note danger"><b>Protected while Vorgath lives.</b> Kill Vorgath the Hollow Crown first, or the portal reforms.</p>';
     } else if (['bonePit', 'graveForge', 'necropolis'].includes(building.type)) {
       intel = '<p class="note">Deadwalker stronghold — destroying it clears nearby blight and slows undead spawning.</p>';
@@ -2290,8 +2292,10 @@ function playEnemyMarch(before, events = []) {
   const deaths = playEnemyStrikes(events, walkEnd);
   for (const prev of before) {
     if (state.units.some((unit) => unit.id === prev.id)) continue;
-    const delay = deaths.get(prev.id) || 0;
-    board.play({ kind: 'fall', type: prev.type, faction: prev.faction, x: prev.x, y: prev.y, duration: 680, delay, ghost: delay > 0 });
+    // Fall where the blow landed: the unit may have moved before it was struck.
+    const death = deaths.get(prev.id);
+    const delay = death?.at || 0;
+    board.play({ kind: 'fall', type: prev.type, faction: prev.faction, x: death?.x ?? prev.x, y: death?.y ?? prev.y, duration: 680, delay, ghost: delay > 0 });
   }
   return visibleMarchAnchor(state, moves);
 }
@@ -2323,12 +2327,12 @@ function playEnemyStrikes(events, start) {
     if (ranged) board.play({ kind: 'volley', fromX: event.from.x, fromY: event.from.y, x: event.to.x, y: event.to.y, faction: event.attackerFaction, duration: 300, delay: at });
     board.play({ kind: 'impact', x: event.to.x, y: event.to.y, duration: 480, delay: land });
     board.play({ kind: 'damage', x: event.to.x, y: event.to.y, text: `−${event.damage}`, tone: event.targetFaction === 'olundar' ? 'hurt' : 'hit', duration: 900, delay: land });
-    if (event.lethal && event.targetKind === 'unit') deaths.set(event.targetId, land);
+    if (event.lethal && event.targetKind === 'unit') deaths.set(event.targetId, { at: land, ...event.to });
     if (event.lethal && event.targetFaction === 'olundar') setTimeout(() => board.shake(1), land);
     if (event.counter > 0) {
       board.play({ kind: 'impact', x: event.from.x, y: event.from.y, duration: 420, delay: land + 160 });
       board.play({ kind: 'damage', x: event.from.x, y: event.from.y, text: `−${event.counter}`, tone: event.attackerFaction === 'olundar' ? 'hurt' : 'hit', duration: 900, delay: land + 160 });
-      if (event.counterLethal) deaths.set(event.attackerId, land + 160);
+      if (event.counterLethal) deaths.set(event.attackerId, { at: land + 160, ...event.from });
     }
     if (cues < 6) {
       cues += 1;
@@ -2412,7 +2416,7 @@ function nightReport(events) {
     if (event.targetFaction === 'olundar' && event.counterLethal) felled += 1;
   }
   const parts = [];
-  if (wounds) parts.push(`the line takes ${wounds} wounds${lost ? `, ${lost} fall` : ''}`);
+  if (wounds) parts.push(`the line takes ${wounds} ${wounds === 1 ? 'wound' : 'wounds'}${lost ? `, ${lost} fall` : ''}`);
   if (felled) parts.push(`counterblows fell ${felled}`);
   return parts.join(', ');
 }

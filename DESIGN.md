@@ -138,7 +138,7 @@ The prototype uses a simple readable model:
 - **Archery Yard:** archers.
 - **Equite Stable:** cavalry.
 - **Siege Workshop:** onagers.
-- **Signal Watchtower:** major vision source.
+- **Signal Watchtower:** major vision source that shoots the dead at night.
 - **Stone Wall:** defensive obstacle.
 - **Military Road:** movement network and small commerce.
 - **Sun Shrine:** morale, influence, and blight resistance.
@@ -187,11 +187,17 @@ The Deadwalker AI follows a survival-horror strategy pattern:
 5. Attack units first, then buildings.
 6. Convert fallen living cities into Necropolises.
 7. Gather menace and dispatch directed **marches on Olundar Prime** (the March of the Hollow Crown).
-8. Raise **barrow raids** close to the capital in the opening turns.
+8. Raise **barrow raids** close to the capital, often in the opening turns and then on a slower beat.
 
 ### Barrow raids
 
 The map is wide, and the first march often takes twenty turns or more to cross it. Before raids existed, a careful player could play thirty turns without a fight. Barrow raids fill that gap. On difficulty-set turns (6, 11, and 17 on Standard), a small band of grave-dead rises from an old barrow six to nine tiles from Olundar Prime. The site favors ruins, forest, hills, and marsh on the side facing the portal. Each raid is announced a turn early: the barrow is revealed and marked with a "rises next turn" label, and the war clock names it. Later raids add a corpse archer and then a grave knight. The raiders march on the capital and pay spoils when they are killed. This teaches combat, counterblows, and ranks early, when the stakes are low.
+
+After those early raids, barrows keep opening near home on a slower beat, from any side (every ten turns from turn 26 on Standard). These bands mix thralls, grave knights, and corpse archers. Their size grows with time but never passes about six for every ten Olundaran companies, so a small realm is not crushed and a large army cannot leave home empty. The council says so when fewer than three companies stand near the walls.
+
+### Home defense
+
+Olundar Prime (range 2) and each finished Signal Watchtower (range 3) deal 3 damage to the nearest dead every night, plus 1 per upgrade. This gives late wood and stone a use and makes tower placement a decision. The board draws the covered ground when a tower is selected or placed.
 
 This gives the player a visible long-term enemy growth curve instead of isolated wave defense.
 
@@ -199,16 +205,16 @@ This gives the player a visible long-term enemy growth curve instead of isolated
 
 Local-target hatred alone let the Deadwalkers feast on the nearest rival civilization while a distant, turtling Olundar sat untouched for dozens of turns. To honor the pillar that the dead are *inevitable if ignored*, the campaign now tracks Deadwalker **menace** that rises every turn after the invasion begins. On a difficulty-scaled cadence the Hollow Crown dispatches a **march**: it conscripts the standing dead nearest to Olundar so the eastern horde turns west, then reinforces any shortfall from the deadwork closest to the capital. Marchers navigate real routes toward Olundar Prime instead of only chasing whatever is nearest.
 
-Marches must actually arrive. Three things used to stall them, and the first march rarely reached Olundar before turn 50. First, conscripts were often already wounded from fighting Veyr and Mireclan, so they turned back at once to heal. Second, marchers could not plan a route through their own crowd. Third, the open tile beside the capital they aimed for was often walled in by Olundar's own units, so they paced in place. Now the Hollow Crown re-knits every conscript to full health, retreating dead heal 3 HP a turn at a deadwork, and marchers plan through their own ranks. When the nearest approach is walled in, they try other open ground near the target. Marchers also ignore living hosts that are not pacted with Olundar unless boxed in. Once a marcher reaches its flank lane, it assaults the city instead of waiting there. Across eight seeds, the first march now comes within six tiles of the capital around turn 44 on Chronicle, 30 on Standard, 24 on Legion, and 22 on Hollow Crown.
+Marches must actually arrive. Three things used to stall them, and the first march rarely reached Olundar before turn 50. First, conscripts were often already wounded from fighting Veyr and Mireclan, so they turned back at once to heal. Second, marchers could not plan a route through their own crowd. Third, the open tile beside the capital they aimed for was often walled in by Olundar's own units, so they paced in place. Now the Hollow Crown re-knits every conscript to full health, retreating dead heal 3 HP a turn at a deadwork, and marchers plan through their own ranks. When the nearest approach is walled in, they try other open ground near the target. Marchers also ignore living hosts that are not pacted with Olundar unless boxed in. The houses return the favor: without a Survival Pact they bar their gates and let a march pass, and they answer only marchers that turned on them. Before that, the Dawnward League quietly broke most marches in the middle of the map, and few ever reached a skilled player. Wounded marchers turn back only when a deadwork stands within six tiles. Once a marcher reaches its flank lane, it assaults the city instead of waiting there. Across eight seeds, the first march now comes within six tiles of the capital around turn 44 on Chronicle, 30 on Standard, 24 on Legion, and 22 on Hollow Crown.
 
-Marches also arrive as **waves**. A march used to trickle in one corpse at a time, and a trickle is only a kill zone for archers. Now each dispatched march picks a rally point on its road, about nine tiles from the capital, and its members gather there. Once 60% of the wave is within three tiles of the rally point, or after twelve turns of waiting, the wave surges on Olundar Prime together. A march that would rally where another wave still gathers joins that wave instead. The rally point is marked on the map with a red standard and a "gathers n/m" count, and the war clock names it, so a player can strike the wave while it masses. Far from the capital, marchers make a forced march (+1 move). They drop to their true pace within twelve tiles, so the fight at the walls stays fair. The march also answers Olundar's strength: one extra marcher per five fighting companies (at most three beyond the cap), and grave knights when Olundar fields six or more ranged units.
+Marches also arrive as **waves**. A march used to trickle in one corpse at a time, and a trickle is only a kill zone for archers. Now each dispatched march picks a rally point on its road, about nine tiles from the capital, and its members gather there. Once 60% of the wave is within three tiles of the rally point, or after eighteen turns of waiting, the wave surges on Olundar Prime together. Each march is its own wave, so fresh ranks never hold up one that is ready. The rally point is marked on the map with a red standard and a "gathers n/m" count, and the war clock names it, so a player can strike the wave while it masses. Far from the capital, marchers make a forced march (+1 move). They drop to their true pace within twelve tiles, so the fight at the walls stays fair. The march also answers Olundar's strength: one extra marcher per five fighting companies (at most three beyond the cap), and grave knights when Olundar fields six or more ranged units.
 
 Marches are designed to be felt, fair, and legible:
 
 - **Telegraphed.** The Deadwalker Intent panel shows the next march's countdown, projected size, and how many dead are already marching, so pressure is never an un-signposted ambush.
 - **Escalating but bounded.** Each march grows and its composition hardens with menace (thralls, then corpse archers, then grave knights), but a per-difficulty size cap keeps waves counterable instead of becoming an unwinnable tide.
 - **Led.** Every march follows a named captain, drawn from its strongest company, with a trait that helps the dead within two tiles or raises more of them. Felling it is worth a laurel, so a march is an opportunity as well as a threat.
-- **Crown-bound.** On Hollow Crown only, marchers gain +4 HP and +2 attack. Bigger waves alone never made that difficulty hard for a skilled player; sturdier ones do.
+- **Crown-bound.** On Hollow Crown only, marchers gain +2 HP and +1 attack. Bigger waves alone never made that difficulty hard for a skilled player; sturdier ones do.
 - **Difficulty-coherent.** Harder presets start marches earlier, send them more often, and gather menace faster, so Hollow Crown is genuinely more relentless than Chronicle rather than accidentally gentler.
 
 ### Recovery and attrition
@@ -243,14 +249,15 @@ Future versions can deepen these policies with festivals, emergency labor, oath 
 
 Before this pass the campaign could not be won with a normal army. Living units pay 3 movement to enter blight, and infantry and archers have 2, so no legionary, archer, or onager could step onto the blight around the portal. Now every company can always move one tile onto passable ground by spending its whole move, as in most tactics games. The same rule unsticks 2-move dead in marshes.
 
-Killing Vorgath is the turning point of the war. With the Hollow Crown slain:
+Killing Vorgath is the turning point of the war, and it starts a race:
 
-- every march falters and loses its road to Olundar Prime
-- no new deadwork rises, and the portal and grave forges raise no more dead
-- grave-blight withers by one level a turn wherever no surviving deadwork feeds it, so each razed pit or forge opens the road
-- the war clock reads "The Crown is broken" and counts the dead that remain
+- the surviving dead nearest to Olundar Prime turn on it that night (up to a cap per difficulty)
+- the Bone Portal pours out more marchers every few turns, in growing numbers, until it is broken
+- barrows near home open twice as often
+- no new deadwork rises, and grave-blight withers by one level a turn wherever no surviving deadwork feeds it
+- the war clock reads "The Last March", with the marchers on the road and the turns to the next pour
 
-This keeps the climax where the design wants it, at the duel with Vorgath, and makes the portal assault a finite siege instead of a grind against endless spawns. In scripted campaigns, an attacking bot that keeps a home guard of six and pushes with the rest from turn 30 kills Vorgath around turns 56 to 89 and breaks the portal between turns 91 and 139 in seven of eight Standard and Hollow Crown campaigns.
+Until Round 11 the dead simply gave up when Vorgath fell, which left about twenty turns of walking with nothing at stake. The council warns the player to leave a guard before the duel, and again on the turn he falls. Saves made after Vorgath's death under the old rules keep the old, quiet ending.
 
 ## Win and loss
 
@@ -260,7 +267,7 @@ Kill Vorgath and destroy the Bone Portal.
 
 ### Loss
 
-Olundar loses its city or collapses beyond recovery. The current prototype hard-loses if the city is destroyed and warns when morale is collapsing.
+Olundar loses its city or collapses beyond recovery. The current prototype hard-loses if the city is destroyed and warns when morale is collapsing. Once in a campaign, the blow that would take Olundar Prime leaves it standing at 15 HP until dawn and arms two Gate Levies. A loss should follow a turn in which the player saw it coming.
 
 ## Balance philosophy
 

@@ -2187,6 +2187,33 @@ check('the gates of Olundar Prime hold once, and the forecast says so', () => {
   assert(state.status === 'lost', 'The next fall should end the war.');
 });
 
+check('the night Vorgath falls is foretold truly', () => {
+  // The danger zone must show the horde's marching reach before it turns.
+  const { state, city, place } = proving('quality-tonight');
+  const farm = { ...city, id: 'b-quality-farm', type: 'farm', name: 'River Farm', x: city.x + 5, y: city.y + 3, hp: 18, maxHp: 18, turnsLeft: 0, queue: [] };
+  state.buildings.push(farm, { ...city, id: 'b-quality-portal', type: 'portal', faction: 'dead', name: 'Bone Portal', x: city.x + 25, y: city.y, hp: 90, maxHp: 90, queue: [] });
+  const scout = place('scout', 'olundar', 8);
+  scout.hp = scout.maxHp = 60;
+  const thrall = place('boneThrall', 'dead', 11);
+  thrall.marchTargetId = farm.id;
+  state.turn = 30;
+  state.flags.bossSlain = true;
+  state.deadwalker.raid = { turn: 31, x: city.x, y: city.y + 7, size: 2 };
+  updateVisibility(state);
+  const zone = dangerZone(state);
+  assert(zone.has(`${scout.x},${scout.y}`), 'The danger zone should count the forced march of a horde about to turn.');
+  for (let i = 0; i < 6; i += 1) place('legionary', 'olundar', 14, i - 3);
+  state.flags.gatesHeld = state.turn;
+  const urgent = getWarCouncil(state).priorities.map((item) => item.text);
+  assert(/gates held/.test(urgent[0]) && /Vorgath has fallen/.test(urgent[1]) && /nearly unguarded/.test(urgent[2]), `The council should rank its alarms by urgency: ${urgent.join(' | ')}`);
+  endTurn(state);
+  assert(!state.units.some((unit) => unit.marchTargetId), 'The Last March should forget older quarries and make for the capital.');
+  assert(state.turnEvents.some((event) => event.kind === 'raid'), 'A barrow already announced should still open.');
+  const quiet = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-odd-save' });
+  quiet.deadwalker.lastMarch = { next: 5 };
+  assert(!getDeadwalkerCampaign(deserializeState(serializeState(quiet))).lastMarch, 'A save cannot hold a Last March while Vorgath lives.');
+});
+
 check('fast pathfinding matches the reference routes on generated boards', () => {
   let compared = 0;
   for (let game = 0; game < 3; game += 1) {

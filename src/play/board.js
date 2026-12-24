@@ -20,6 +20,7 @@ import {
   getDeadwalkerCampaign,
   getWarCouncil,
   homeWatchFor,
+  marchersTonight,
   canStillMove,
   CAPTAIN_REACH,
   forecastWarArt,
@@ -178,10 +179,10 @@ export function loadUnitSprites() {
 
 export { movementField };
 
-function enemyReachOrigins(state, enemy, capital) {
+function enemyReachOrigins(state, enemy, capital, marchers) {
   const origins = [{ x: enemy.x, y: enemy.y }];
   if (enemy.pinned) return origins;
-  const isMarchingDead = enemy.faction === 'dead' && Boolean(enemy.march);
+  const isMarchingDead = enemy.faction === 'dead' && marchers.has(enemy.id);
   if (!isMarchingDead) {
     // Non-marching Deadwalkers and hostile living units step at most 1 tile via aiMoveToward.
     for (const next of neighbors4(enemy.x, enemy.y)) {
@@ -192,7 +193,8 @@ function enemyReachOrigins(state, enemy, capital) {
   // Marching Deadwalkers get +1 forced-march bonus when > 12 tiles from Olundar Prime
   // and can route through friendly Deadwalkers, landing on open tiles.
   const bonus = capital && (Math.abs(enemy.x - capital.x) + Math.abs(enemy.y - capital.y)) > 12 ? 1 : 0;
-  const range = effectiveMoveRange(state, enemy) + bonus;
+  const pace = effectiveMoveRange(state, enemy);
+  const range = pace + bonus;
   const costs = new Map([[key(enemy.x, enemy.y), 0]]);
   const queue = [{ x: enemy.x, y: enemy.y, cost: 0 }];
   while (queue.length) {
@@ -205,7 +207,7 @@ function enemyReachOrigins(state, enemy, capital) {
       if (building && isEnemy(state, enemy.faction, building.faction)) continue;
       const other = state.units.find((u) => u.x === next.x && u.y === next.y);
       if (other && other.id !== enemy.id && other.faction !== enemy.faction) continue;
-      const step = Math.min(moveCostFor(state, enemy, next.x, next.y, current), range);
+      const step = Math.min(moveCostFor(state, enemy, next.x, next.y, current), pace);
       const cost = current.cost + step;
       if (cost > range) continue;
       const id = key(next.x, next.y);
@@ -221,11 +223,12 @@ function enemyReachOrigins(state, enemy, capital) {
 export function dangerZone(state) {
   const tiles = new Set();
   const capital = state.buildings.find((b) => b.faction === 'olundar' && b.type === 'city') || null;
+  const marchers = marchersTonight(state);
   for (const enemy of state.units) {
     if (!isEnemy(state, 'olundar', enemy.faction) || !isVisible(state, enemy.x, enemy.y)) continue;
     const def = UNIT_TYPES[enemy.type];
     const atkRange = def?.range || 1;
-    const origins = enemyReachOrigins(state, enemy, capital);
+    const origins = enemyReachOrigins(state, enemy, capital, marchers);
     for (const origin of origins) {
       for (let dy = -atkRange; dy <= atkRange; dy += 1) {
         const span = atkRange - Math.abs(dy);
@@ -1485,7 +1488,8 @@ export function warClock(state) {
     : `${camp.stage}. First march in ${camp.turnsToMarch}.`;
   if (camp.lastMarch) {
     const { marching, turnsLeft } = camp.lastMarch;
-    const pour = `The Portal pours again ${turnsLeft <= 1 ? 'next turn' : `in ${turnsLeft}`}. Break it.`;
+    const barrow = camp.raid ? ` Grave-dead rise near home ${camp.raid.turnsLeft <= 1 ? 'next turn' : `in ${camp.raid.turnsLeft}`}.` : '';
+    const pour = `The Portal pours again ${turnsLeft <= 1 ? 'next turn' : `in ${turnsLeft}`}. Break it.${barrow}`;
     return { title: 'The Last March', detail: marching ? `${marching} dead make for Olundar Prime. ${pour}` : pour };
   }
   if (camp.breaking) return { title: 'Vorgath has fallen', detail: 'Tonight the horde turns on Olundar Prime. Break the Bone Portal.' };

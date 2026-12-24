@@ -548,7 +548,7 @@ function normalizeDeadwalkerCampaign(state) {
     raidsRisen: Math.max(0, Number(raw.raidsRisen) || 0),
     raid: normalizeBarrowRaid(raw.raid),
     broken: Boolean(raw.broken),
-    ...(Number.isInteger(raw.lastMarch?.next) ? { lastMarch: { turn: Math.max(0, Number(raw.lastMarch.turn) || 0), next: raw.lastMarch.next, sent: Math.max(0, Math.floor(Number(raw.lastMarch.sent) || 0)) } } : {}),
+    ...(raw.broken && Number.isInteger(raw.lastMarch?.next) ? { lastMarch: { turn: Math.max(0, Number(raw.lastMarch.turn) || 0), next: raw.lastMarch.next, sent: Math.max(0, Math.floor(Number(raw.lastMarch.sent) || 0)) } } : {}),
     waveSeq: Math.max(0, Number(raw.waveSeq) || 0),
     waves: Array.isArray(raw.waves)
       ? raw.waves
@@ -1281,13 +1281,14 @@ export function getWarCouncil(state) {
     if (!state.flags.firstAllySeen) priorities.push({ tone: 'info', text: 'Send the scout along the roads to locate living civilizations before diplomacy becomes urgent.' });
     if (!hasOperationalBuilding(state, 'mine') && !state.buildings.some((b) => b.faction === 'olundar' && b.type === 'mine')) priorities.push({ tone: 'info', text: getIronRoute(state).advice });
     const camp = getDeadwalkerCampaign(state);
+    // Each unshift lands above the last, so these run from least to most urgent.
+    if (homeIsBare(state)) priorities.unshift({ tone: 'danger', text: 'Olundar Prime stands nearly unguarded. Barrows open near home, so keep three companies within reach of the walls.' });
     if (camp.breaking) priorities.unshift({ tone: 'danger', text: 'Vorgath has fallen. Tonight the horde turns on Olundar Prime. Send companies home, and march the rest on the Bone Portal.' });
     if (camp.lastMarch) priorities.unshift({ tone: 'danger', text: 'The Last March is on Olundar Prime. Break the Bone Portal to end it, and keep a guard at the walls until it falls.' });
     const seat = olundarCapital(state);
     if (seat && state.flags.gatesHeld === state.turn) priorities.unshift({ tone: 'danger', text: `The gates held, and ${seat.name} stands at ${seat.hp} HP. They will not hold again: clear the dead from the walls now.` });
     const tower = watchSite(state);
     if (tower) priorities.push({ tone: 'info', text: `Raise a Signal Watchtower at ${tower.x},${tower.y}. It shoots the dead that come within ${HOME_WATCH.watchtower.range} tiles, every night.` });
-    if (homeIsBare(state)) priorities.unshift({ tone: 'danger', text: 'Olundar Prime stands nearly unguarded. Barrows open near home, so keep three companies within reach of the walls.' });
     if (!hasOperationalBuilding(state, 'archeryYard')) priorities.push({ tone: 'info', text: 'Build an Archery Yard before the first major Deadwalker push reaches your roads.' });
     if (discoveredLiving > 0 && !Object.values(faction.pacts).some(Boolean)) priorities.push({ tone: 'info', text: 'Turn first contact into a Survival Pact for shared vision and emergency aid.' });
     if (knownDead && !hasOperationalBuilding(state, 'workshop')) priorities.push({ tone: 'danger', text: 'Deadwalker infrastructure is known. Prepare a Siege Workshop and onagers before entering blight.' });
@@ -2665,7 +2666,8 @@ const WATCH_ADVICE_TURN = 5;
 function homeIsBare(state) {
   const capital = olundarCapital(state);
   const later = raidConfigFor(state).later;
-  if (!capital || !later || state.turn < later.first - 2) return false;
+  const camp = state.deadwalker;
+  if (!capital || !later || state.turn < later.first - 2 || (camp?.broken && !camp.lastMarch)) return false;
   const companies = state.units.filter((u) => u.faction === 'olundar' && u.type !== 'engineer' && u.type !== 'scout');
   return companies.length >= 6 && companies.filter((u) => manhattan(u.x, u.y, capital.x, capital.y) <= 5).length < 3;
 }
@@ -5143,23 +5145,38 @@ function nameCaptain(state, waveId, config, camp) {
 
 // When Vorgath falls nothing holds the dead back. The nearest of them turn on Olundar Prime
 // at once, and the open Portal pours out more until it is broken. The war ends as a race.
+function lastMarchHorde(state) {
+  const capital = olundarCapital(state);
+  if (!capital) return new Set();
+  return new Set(state.units
+    .filter((unit) => unit.faction === 'dead')
+    .sort((a, b) => manhattan(a.x, a.y, capital.x, capital.y) - manhattan(b.x, b.y, capital.x, capital.y) || numericId(a.id) - numericId(b.id))
+    .slice(0, lastMarchConfigFor(state).horde)
+    .map((unit) => unit.id));
+}
+
+// The dead that will move as marchers on the next End turn. On the day Vorgath falls that is
+// the horde about to turn, so the danger zone can show it before it does.
+export function marchersTonight(state) {
+  if (state.flags.bossSlain && state.deadwalker && !state.deadwalker.broken) return lastMarchHorde(state);
+  return new Set(state.units.filter((unit) => unit.faction === 'dead' && unit.march).map((unit) => unit.id));
+}
+
 function beginLastMarch(state) {
   const camp = state.deadwalker;
   if (!camp || camp.broken) return;
   const config = lastMarchConfigFor(state);
   camp.broken = true;
   camp.waves = [];
-  camp.raid = null;
-  const capital = olundarCapital(state);
-  const horde = state.units
-    .filter((unit) => unit.faction === 'dead')
-    .sort((a, b) => (capital ? manhattan(a.x, a.y, capital.x, capital.y) - manhattan(b.x, b.y, capital.x, capital.y) : 0) || numericId(a.id) - numericId(b.id));
-  horde.forEach((unit, index) => {
-    unit.march = Boolean(capital) && index < config.horde;
+  const horde = lastMarchHorde(state);
+  for (const unit of state.units) {
+    if (unit.faction !== 'dead') continue;
+    unit.march = horde.has(unit.id);
     unit.wave = 0;
     unit.flanked = false;
-  });
-  const turned = horde.filter((unit) => unit.march).length;
+    delete unit.marchTargetId;
+  }
+  const turned = horde.size;
   camp.lastMarch = { turn: state.turn, next: state.turn + config.every, sent: 0 };
   addMessage(state, `The Last March: with Vorgath slain, ${turned} masterless dead turn on Olundar Prime, and the Bone Portal will pour out more until it is broken.`, 'danger');
   recordTurnEvent(state, { kind: 'broken', count: turned });
@@ -5914,12 +5931,18 @@ function coalitionInterceptCacheKey(state) {
   return `${state.turn}|${seen}|${orders}|${pieces}`;
 }
 
+const INTERCEPT_WATCH = 6;
 function fieldOrderInterceptTarget(state, unit, orderId) {
   if (!['reinforceCapital', 'defendRoads'].includes(orderId)) return null;
   const capital = olundarCapital(state);
   if (!capital) return null;
   const candidates = [];
-  for (const marcher of state.units.filter((target) => target.faction === 'dead' && target.march)) {
+  // Only the marchers closest to the capital matter to its defenders, and each costs a route.
+  const nearest = state.units
+    .filter((target) => target.faction === 'dead' && target.march)
+    .sort((a, b) => manhattan(a.x, a.y, capital.x, capital.y) - manhattan(b.x, b.y, capital.x, capital.y) || numericId(a.id) - numericId(b.id))
+    .slice(0, INTERCEPT_WATCH);
+  for (const marcher of nearest) {
     const goal = openApproachTile(state, marcher, capital.x, capital.y);
     if (!goal) continue;
     const route = findPath(state, marcher, goal.x, goal.y, Infinity);
