@@ -18,6 +18,7 @@ function loadNodeBundle() {
   const resources = readJson('resources.json');
   const diplomacy = readJson('diplomacy.json');
   const crisis = readJson('crisis.json');
+  const warcraft = readJson('warcraft.json');
 
   return {
     MAP_WIDTH: meta.MAP_WIDTH,
@@ -39,7 +40,8 @@ function loadNodeBundle() {
     CRISIS_AFTERMATH_EVENTS: crisis.CRISIS_AFTERMATH_EVENTS,
     MAP_LENSES: readJson('map-lenses.json'),
     OBJECTIVES: readJson('objectives.json'),
-    COSMETICS: readJson('cosmetics.json')
+    COSMETICS: readJson('cosmetics.json'),
+    ...warcraft
   };
 }
 
@@ -60,7 +62,7 @@ export async function loadContentAsync() {
       return response.json();
     };
 
-    const [meta, difficulty, scenarios, factions, terrain, units, buildings, resources, diplomacy, warAims, crisis, mapLenses, objectives, cosmetics] = await Promise.all([
+    const [meta, difficulty, scenarios, factions, terrain, units, buildings, resources, diplomacy, warAims, crisis, mapLenses, objectives, cosmetics, warcraft] = await Promise.all([
       load('meta.json'),
       load('difficulty.json'),
       load('scenarios.json'),
@@ -74,7 +76,8 @@ export async function loadContentAsync() {
       load('crisis.json'),
       load('map-lenses.json'),
       load('objectives.json'),
-      load('cosmetics.json')
+      load('cosmetics.json'),
+      load('warcraft.json')
     ]);
 
     return {
@@ -97,7 +100,8 @@ export async function loadContentAsync() {
       CRISIS_AFTERMATH_EVENTS: crisis.CRISIS_AFTERMATH_EVENTS,
       MAP_LENSES: mapLenses,
       OBJECTIVES: objectives,
-      COSMETICS: cosmetics
+      COSMETICS: cosmetics,
+      ...warcraft
     };
   })();
   return browserBundlePromise;

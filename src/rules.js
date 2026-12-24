@@ -1,5 +1,7 @@
 import {
   BUILDING_TYPES,
+  CAPTAIN_NAMES,
+  CAPTAIN_TRAITS,
   CRISIS_AFTERMATH_EVENTS,
   CRISIS_EVENTS,
   CURRENT_SAVE_VERSION,
@@ -17,8 +19,10 @@ import {
   SUN_EDICTS,
   TERRAIN,
   UNIT_TYPES,
-  WAR_AIMS
+  WAR_AIMS,
+  WAR_ARTS
 } from './content.js';
+import { hasLaurel, normalizeLaurels, offerLaurel } from './laurels.js';
 import { generateWorld, idx, inBounds, makeRng, manhattan, neighbors4, xy } from './map.js';
 import { hasTrial, parseTrialIds } from './trials.js';
 
@@ -104,6 +108,7 @@ export function createGame(seed = `Olundar-${new Date().getFullYear()}`, options
     messages: []
   };
   if (campaign.trials.length) state.trials = campaign.trials;
+  normalizeLaurels(state);
 
   placeInitialWorld(state);
   applyCampaignSetup(state, campaign);
@@ -411,6 +416,7 @@ const PROCEDURAL_STARTING_BOONS = [
 ];
 
 function normalizeCampaignState(state) {
+  if (!state.laurels) normalizeLaurels(state);
   const normalizedTrials = parseTrialIds(state.trials);
   if (normalizedTrials.length) state.trials = normalizedTrials;
   else if ('trials' in state) delete state.trials;
@@ -546,7 +552,7 @@ function normalizeDeadwalkerCampaign(state) {
     waves: Array.isArray(raw.waves)
       ? raw.waves
         .filter((wave) => wave && [wave.id, wave.x, wave.y, wave.turn].every(Number.isInteger) && inBounds(wave.x, wave.y))
-        .map((wave) => ({ id: wave.id, x: wave.x, y: wave.y, turn: wave.turn, surged: Boolean(wave.surged) }))
+        .map((wave) => ({ id: wave.id, x: wave.x, y: wave.y, turn: wave.turn, surged: Boolean(wave.surged), targetName: typeof wave.targetName === 'string' ? wave.targetName : null }))
         .slice(-4)
       : []
   };
@@ -811,7 +817,7 @@ export function comingCompanySeats(state) {
 }
 
 export function getReadyOlundarUnits(state) {
-  return olundarCompany(state).filter((unit) => !unit.hasActed);
+  return olundarCompany(state).filter((unit) => !unit.hasActed && !unit.order);
 }
 
 export function nextReadyOlundarUnit(state, currentId) {
@@ -3187,6 +3193,9 @@ export function moveUnit(state, unitId, x, y) {
   unit.x = x;
   unit.y = y;
   unit.moved = true;
+  unit.startX = fromX;
+  unit.startY = fromY;
+  delete unit.order;
   unit.charge = manhattan(fromX, fromY, x, y);
   unit.fortified = 0;
   const ruinWhisper = maybeSurveyRuin(state, unit);
@@ -3219,9 +3228,58 @@ export function attackOptionsFor(state, unit) {
   return options;
 }
 
-function chargeBonus(attacker) {
+function chargeBonus(state, attacker) {
   const def = getUnitDef(attacker);
-  return def?.tags.includes('mounted') && attacker.moved && (attacker.charge || 0) >= 2 ? 2 : 0;
+  if (!def?.tags.includes('mounted') || !attacker.moved || (attacker.charge || 0) < 2) return 0;
+  return hasLaurel(state, 'thunderingHooves', attacker.faction) ? 4 : 2;
+}
+
+function unitFights(unit) {
+  return !['engineer', 'scout'].includes(unit?.type);
+}
+
+// A pincer: a melee blow struck while a friendly company stands on the foe's far side.
+export const PINCER_BONUS = 2;
+export function pincerBonus(state, attacker, defender) {
+  if (manhattan(attacker.x, attacker.y, defender.x, defender.y) !== 1) return 0;
+  const far = unitAt(state, 2 * defender.x - attacker.x, 2 * defender.y - attacker.y);
+  return far && !isEnemy(state, attacker.faction, far.faction) && isEnemy(state, defender.faction, far.faction) ? PINCER_BONUS : 0;
+}
+
+// March captains. Each lends its trait to the dead within two tiles while it stands.
+export const CAPTAIN_REACH = 2;
+function captainNear(state, unit, trait) {
+  return unit.faction === 'dead' && state.units.some((other) => (
+    other.captain?.trait === trait && manhattan(other.x, other.y, unit.x, unit.y) <= CAPTAIN_REACH
+  ));
+}
+
+function shieldWallHolds(state, unit) {
+  if (!hasLaurel(state, 'shieldWall', unit.faction) || !getUnitDef(unit).tags.includes('line')) return false;
+  return state.units.some((other) => (
+    other.id !== unit.id && other.faction === unit.faction && getUnitDef(other).tags.includes('line') && manhattan(other.x, other.y, unit.x, unit.y) === 1
+  ));
+}
+
+// What bends a blow beyond the two companies' own numbers, named so previews can say why.
+export function strikeModifiers(state, attacker, defender) {
+  const out = [];
+  const add = (label, amount) => { if (amount) out.push({ label, amount }); };
+  const aDef = getUnitDef(attacker);
+  const dDef = getUnitDef(defender);
+  add('charge', chargeBonus(state, attacker));
+  add('pincer', pincerBonus(state, attacker, defender));
+  if (attacker.faction === 'olundar') {
+    if (hasLaurel(state, 'volleyDrill') && aDef.tags.includes('ranged') && !attacker.moved) add('volley drill', 2);
+    if (hasLaurel(state, 'crownbreakers') && (defender.captain || dDef.tags.includes('boss'))) add('crownbreakers', 2);
+    if (hasLaurel(state, 'sunOiledBlades') && dDef.tags.includes('undead') && tileAt(state, defender.x, defender.y)?.terrain === 'blight') add('sun-oil', 2);
+    if (defender.marked === state.turn) add('marked', 2);
+  }
+  add('captain', attacker.captain?.attack || 0);
+  if (captainNear(state, attacker, 'frenzy')) add('frenzy', 1);
+  if (captainNear(state, defender, 'bulwark')) add('bulwark', -1);
+  if (shieldWallHolds(state, defender)) add('shield wall', -1);
+  return out;
 }
 
 function maybeSurveyRuin(state, unit) {
@@ -3321,6 +3379,11 @@ export function effectiveMoveRange(state, unit) {
   let move = def.move;
   if (unit.faction === 'olundar' && state.edicts?.active?.id === 'forcedMarch' && state.edicts.active.turn === state.turn) {
     move += 1;
+  }
+  if (unit.faction === 'olundar') {
+    if (hasLaurel(state, 'thunderingHooves') && def.tags.includes('mounted')) move += 1;
+    if (hasLaurel(state, 'siegeTrain') && def.tags.includes('siege')) move += 1;
+    if (hasLaurel(state, 'roadWardens') && tileAt(state, unit.x, unit.y)?.road) move += 1;
   }
   return move;
 }
@@ -3500,6 +3563,7 @@ export function fortifyUnit(state, unitId) {
   const unit = state.units.find((u) => u.id === unitId);
   if (!unit || unit.faction !== 'olundar') return { ok: false, reason: 'No controllable unit selected.' };
   if (unit.hasActed) return { ok: false, reason: 'This unit has already acted.' };
+  delete unit.order;
   unit.fortified = Math.min(2, unit.fortified + 1);
   unit.hasActed = true;
   addMessage(state, `${unit.name} fortifies and gains defensive armor until it moves.`, 'info');
@@ -3541,7 +3605,8 @@ export function forecastUnitAttack(state, attackerId, defenderId) {
     terrainDefense,
     fortified: defender.fortified || 0,
     counter: counterblowFor(state, attacker, defender, damage),
-    charge: chargeBonus(attacker),
+    charge: chargeBonus(state, attacker),
+    modifiers: strikeModifiers(state, attacker, defender),
     attackerHp: attacker.hp,
     note: targetHpAfter <= 0 ? `${defender.name} is likely to fall.` : `${defender.name} survives on ${targetHpAfter} HP.`
   };
@@ -3550,6 +3615,12 @@ export function forecastUnitAttack(state, attackerId, defenderId) {
 export function attackUnit(state, attackerId, defenderId) {
   const forecast = forecastUnitAttack(state, attackerId, defenderId);
   if (!forecast.ok) return forecast;
+  return resolveUnitStrike(state, forecast, attackerId, defenderId);
+}
+
+// Carry out a forecast blow. War arts pass a bent forecast through the same door, so
+// kills, spoils, ranks, scars, and counterblows are settled in one place.
+function resolveUnitStrike(state, forecast, attackerId, defenderId) {
   const attacker = state.units.find((u) => u.id === attackerId);
   const defender = state.units.find((u) => u.id === defenderId);
   const damage = forecast.damage;
@@ -3557,6 +3628,7 @@ export function attackUnit(state, attackerId, defenderId) {
   defender.hp -= damage;
   attacker.hasActed = true;
   attacker.fortified = 0;
+  delete attacker.order;
   const attackerName = attacker.name;
   const defenderName = defender.name;
   const lethal = defender.hp <= 0;
@@ -3618,7 +3690,8 @@ export function counterblowFor(state, attacker, defender, damageDealt) {
   if (defender.hp - damageDealt <= 0) return 0;
   if (manhattan(attacker.x, attacker.y, defender.x, defender.y) !== 1) return 0;
   const raw = calculateUnitDamage(state, defender, attacker);
-  return Math.max(1, Math.ceil(raw / 2));
+  const full = hasLaurel(state, 'answeringSteel', defender.faction) || defender.braced;
+  return Math.max(1, full ? raw : Math.ceil(raw / 2));
 }
 
 function resolveCounterblow(state, defender, attacker, damage) {
@@ -3698,8 +3771,17 @@ const STRUCTURE_SPOILS = {
 function claimSpoils(state, type, table = UNIT_SPOILS) {
   const spoils = table[type];
   if (!spoils) return null;
-  gainResources(state.factions.olundar.resources, spoils);
-  return { ...spoils };
+  const share = hasLaurel(state, 'spoilsOfWar') ? 2 : 1;
+  const haul = Object.fromEntries(Object.entries(spoils).map(([id, amount]) => [id, amount * share]));
+  gainResources(state.factions.olundar.resources, haul);
+  if (table === UNIT_SPOILS) noteFirstBlood(state);
+  return haul;
+}
+
+function noteFirstBlood(state) {
+  if (!state.laurels || state.laurels.firstBlood) return;
+  state.laurels.firstBlood = true;
+  if (offerLaurel(state, 'firstBlood')) addMessage(state, 'First blood. The legions name a laurel in its honor: choose one.', 'good');
 }
 
 function recordTurnEvent(state, event) {
@@ -3760,6 +3842,7 @@ export function attackBuilding(state, attackerId, buildingId) {
   const from = { x: attacker.x, y: attacker.y };
   building.hp -= damage;
   attacker.hasActed = true;
+  delete attacker.order;
   const promotion = grantXp(state, attacker, targetDestroyed ? 2 : 1);
   let spoils = null;
   if (building.faction === 'dead' || attacker.faction === 'olundar' || building.faction === 'olundar') {
@@ -3795,11 +3878,153 @@ export function attackBuilding(state, attackerId, buildingId) {
   return { ...forecast, ok: true, damage, targetX, targetY, targetDestroyed, spoils, promotion };
 }
 
+// War arts: one deliberate verb per company type, on a cooldown, spent in place of an
+// ordinary strike. Every art is previewed before it is used.
+export function warArtStatus(state, unit) {
+  const art = unit ? WAR_ARTS[unit.type] : null;
+  if (!art || unit.faction !== 'olundar') return null;
+  const cooldown = Math.max(0, (unit.artReady || 0) - state.turn);
+  return { ...art, cooldown, ready: cooldown === 0 && !unit.hasActed && state.status === 'playing' };
+}
+
+export function warArtTargets(state, unit) {
+  const art = unit ? WAR_ARTS[unit.type] : null;
+  if (!art || art.target !== 'unit' || unit.faction !== 'olundar') return [];
+  return state.units.filter((foe) => (
+    isEnemy(state, unit.faction, foe.faction) && isVisible(state, foe.x, foe.y)
+    && manhattan(unit.x, unit.y, foe.x, foe.y) <= art.range
+  ));
+}
+
+function mendTarget(state, unit) {
+  return state.buildings
+    .filter((b) => b.faction === 'olundar' && b.type !== 'road' && b.hp < b.maxHp && manhattan(b.x, b.y, unit.x, unit.y) <= 1)
+    .sort((a, b) => (b.maxHp - b.hp) - (a.maxHp - a.hp))[0] || null;
+}
+
+const MEND_HP = 14;
+const FIREPOT_SCORCH = 3;
+
+export function forecastWarArt(state, unitId, targetId = null) {
+  const unit = state.units.find((u) => u.id === unitId);
+  const art = warArtStatus(state, unit);
+  if (!art) return { ok: false, reason: 'That company knows no war art.' };
+  if (unit.hasActed) return { ok: false, reason: `${unit.name} has already acted.` };
+  if (art.cooldown) return { ok: false, reason: `${art.name} is ready again in ${art.cooldown} turn${art.cooldown === 1 ? '' : 's'}.` };
+  if (art.id === 'mend') {
+    const work = mendTarget(state, unit);
+    if (!work) return { ok: false, reason: 'No damaged Olundaran building stands beside this engineer.' };
+    const heal = Math.min(MEND_HP, work.maxHp - work.hp);
+    return { ok: true, art: art.id, heal, targetId: work.id, targetName: work.name, targetX: work.x, targetY: work.y, note: `${work.name} mends ${heal} HP.` };
+  }
+  if (art.id === 'setSpears') return { ok: true, art: art.id, targetId: unit.id, targetX: unit.x, targetY: unit.y, note: 'Guard 2, and full-strength counterblows until your next turn.' };
+  const foe = state.units.find((u) => u.id === targetId);
+  if (!foe || !warArtTargets(state, unit).some((item) => item.id === foe.id)) return { ok: false, reason: `No foe in reach of ${art.name}.` };
+  const base = { art: art.id, targetId: foe.id, targetX: foe.x, targetY: foe.y };
+  if (art.id === 'markQuarry') return { ...base, ok: true, damage: 0, targetName: foe.name, note: `Every strike on ${foe.name} this turn lands for +2.` };
+  const strike = forecastUnitAttack(state, unit.id, foe.id);
+  if (!strike.ok) return strike;
+  let damage = strike.damage;
+  let counter = 0;
+  const extra = {};
+  if (art.id === 'shieldBash') {
+    const push = { x: 2 * foe.x - unit.x, y: 2 * foe.y - unit.y };
+    const immovable = getUnitDef(foe).tags.includes('boss');
+    const open = !immovable && canEnter(state, foe, push.x, push.y);
+    damage = open ? Math.max(1, damage - 2) : damage + 3;
+    if (open) extra.push = push;
+    extra.note = open ? `${foe.name} is shoved back to ${push.x},${push.y}.` : `${foe.name} has no room to fall back.`;
+  } else if (art.id === 'pinningVolley') {
+    damage = Math.max(1, Math.floor(damage / 2));
+    extra.pins = !getUnitDef(foe).tags.includes('boss');
+    extra.note = extra.pins ? `${foe.name} cannot move on its next turn.` : `${foe.name} cannot be pinned.`;
+  } else if (art.id === 'wheelAway') {
+    const back = Number.isInteger(unit.startX) ? { x: unit.startX, y: unit.startY } : null;
+    if (back && (back.x !== unit.x || back.y !== unit.y) && canEnter(state, unit, back.x, back.y)) extra.wheel = back;
+    extra.note = extra.wheel ? `Rides back to ${extra.wheel.x},${extra.wheel.y}.` : 'Strikes and holds its ground.';
+  } else if (art.id === 'firepot') {
+    counter = strike.counter;
+    extra.splash = state.units
+      .filter((other) => other.id !== foe.id && isEnemy(state, unit.faction, other.faction) && isVisible(state, other.x, other.y) && manhattan(other.x, other.y, foe.x, foe.y) === 1)
+      .map((other) => ({ id: other.id, x: other.x, y: other.y, damage: FIREPOT_SCORCH, lethal: other.hp <= FIREPOT_SCORCH }));
+    extra.note = extra.splash.length ? `Scorches ${extra.splash.length} beside it for ${FIREPOT_SCORCH}.` : 'No other foe stands beside it.';
+  }
+  const targetHpAfter = Math.max(0, foe.hp - damage);
+  const lethal = targetHpAfter <= 0;
+  if (lethal) {
+    counter = 0;
+    delete extra.push;
+    if (art.id === 'shieldBash' || art.id === 'pinningVolley') extra.note = `${foe.name} falls.`;
+  }
+  return { ...strike, ...base, ...extra, ok: true, damage, counter, targetHpAfter, lethal };
+}
+
+export function useWarArt(state, unitId, targetId = null) {
+  const forecast = forecastWarArt(state, unitId, targetId);
+  if (!forecast.ok) return forecast;
+  const unit = state.units.find((u) => u.id === unitId);
+  const art = WAR_ARTS[unit.type];
+  const rest = () => {
+    unit.hasActed = true;
+    unit.artReady = state.turn + art.cooldown;
+    delete unit.order;
+  };
+  if (art.id === 'mend') {
+    const work = state.buildings.find((b) => b.id === forecast.targetId);
+    work.hp += forecast.heal;
+    rest();
+    addMessage(state, `${unit.name} mends ${work.name} for ${forecast.heal} HP.`, 'good');
+    return { ...forecast, reason: `${work.name} mended for ${forecast.heal} HP.` };
+  }
+  if (art.id === 'setSpears') {
+    unit.fortified = 2;
+    unit.braced = true;
+    rest();
+    addMessage(state, `${unit.name} sets spears.`, 'info');
+    return { ...forecast, reason: `${unit.name} sets spears. Guard 2, and it answers every blow in full.` };
+  }
+  const foe = state.units.find((u) => u.id === targetId);
+  if (art.id === 'markQuarry') {
+    foe.marked = state.turn;
+    rest();
+    addMessage(state, `${unit.name} marks ${foe.name} for the legions.`, 'good');
+    return { ...forecast, reason: `${foe.name} is marked: +2 to every strike on it this turn.` };
+  }
+  rest();
+  const result = resolveUnitStrike(state, forecast, unitId, targetId);
+  if (!result.targetDestroyed) {
+    if (forecast.push) {
+      foe.x = forecast.push.x;
+      foe.y = forecast.push.y;
+      foe.fortified = 0;
+    }
+    if (forecast.pins) foe.pinned = true;
+  }
+  if (forecast.wheel && state.units.includes(unit)) {
+    unit.x = forecast.wheel.x;
+    unit.y = forecast.wheel.y;
+  }
+  const scorched = [];
+  for (const hit of forecast.splash || []) {
+    const other = state.units.find((u) => u.id === hit.id);
+    if (!other) continue;
+    other.hp -= hit.damage;
+    scorched.push({ ...hit, type: other.type, faction: other.faction });
+    if (other.hp > 0) continue;
+    removeUnit(state, other.id);
+    if (state.units.includes(unit)) grantXp(state, unit, 2);
+    if (other.faction === 'dead') claimSpoils(state, other.type);
+    addMessage(state, `${other.name} burns in the firepot.`, 'good');
+  }
+  updateVisibility(state);
+  return { ...result, art: art.id, splash: scorched, reason: `${art.name}. ${forecast.note || ''}`.trim() };
+}
+
 function calculateBuildingDamage(state, attacker, building) {
   const def = getUnitDef(attacker);
   let damage = def.attack + unitRank(attacker).attack;
   if (attacker.faction === 'olundar' && hasTrial(state, 'coffers') && state.edicts?.sunSteelTurn === state.turn) damage += 2;
-  if (def.tags.includes('siege')) damage += 6;
+  if (def.tags.includes('siege')) damage += hasLaurel(state, 'siegeTrain', attacker.faction) ? 10 : 6;
   if (building.type === 'portal' && !state.flags.bossSlain) {
     damage = Math.max(1, Math.floor(damage / 3));
   }
@@ -3811,7 +4036,8 @@ function calculateUnitDamage(state, attacker, defender) {
   const dDef = getUnitDef(defender);
   const defenderTile = tileAt(state, defender.x, defender.y);
   const attackerTile = tileAt(state, attacker.x, attacker.y);
-  let damage = aDef.attack + unitRank(attacker).attack + chargeBonus(attacker);
+  let damage = aDef.attack + unitRank(attacker).attack;
+  for (const modifier of strikeModifiers(state, attacker, defender)) damage += modifier.amount;
   if (attacker.faction === 'olundar' && hasTrial(state, 'coffers') && state.edicts?.sunSteelTurn === state.turn) damage += 2;
   damage -= dDef.armor;
   damage -= TERRAIN[defenderTile.terrain].defense || 0;
@@ -3829,6 +4055,13 @@ function removeUnit(state, unitId) {
   const fallen = state.units.find((u) => u.id === unitId);
   state.units = state.units.filter((u) => u.id !== unitId);
   if (state.selectedUnitId === unitId) state.selectedUnitId = null;
+  if (fallen?.captain && state.laurels) {
+    state.laurels.captainsSlain += 1;
+    recordTurnEvent(state, { kind: 'captain', name: fallen.name, x: fallen.x, y: fallen.y });
+    addMessage(state, offerLaurel(state, 'captain', fallen.name)
+      ? `${fallen.name} is cast down and the march loses its voice. Choose a laurel.`
+      : `${fallen.name} is cast down and the march loses its voice.`, 'good');
+  }
   // However Vorgath falls (a strike, a counterblow, an ally's blade), the Crown is broken.
   if (fallen?.type === 'lichBoss' && !state.flags.bossSlain) {
     state.flags.bossSlain = true;
@@ -3859,6 +4092,10 @@ function destroyBuilding(state, buildingId, attackerFaction = null) {
     } else if (building.faction === 'dead' && attackerFaction === 'olundar') {
       if (building.type !== 'portal') {
         state.flags.deadStrongholdsDestroyed = (state.flags.deadStrongholdsDestroyed || 0) + 1;
+        if (state.laurels && !state.laurels.stronghold) {
+          state.laurels.stronghold = true;
+          if (offerLaurel(state, 'stronghold', building.name)) addMessage(state, `${building.name} is razed. A laurel is owed to the companies that broke it.`, 'good');
+        }
         gainResources(state.factions.olundar.resources, { influence: 1, morale: 1 });
         state.factions.olundar.resources.morale = Math.min(12, state.factions.olundar.resources.morale || 0);
       }
@@ -3951,12 +4188,22 @@ export function startConstruction(state, builderId, buildingType, x, y) {
   const resources = state.factions.olundar.resources;
   if (!canAfford(resources, def.cost)) return { ok: false, reason: `Need ${formatCost(missingCost(resources, def.cost))}.` };
   payCost(resources, def.cost);
-  const building = addBuilding(state, buildingType, 'olundar', x, y, { complete: false });
+  const building = addBuilding(state, buildingType, 'olundar', x, y, { turnsLeft: buildTurnsFor(state, buildingType) });
+  if (hasLaurel(state, 'masterMasons') && ['wall', 'watchtower'].includes(buildingType)) {
+    building.maxHp += 12;
+    building.hp += 12;
+  }
   builder.hasActed = true;
   builder.fortified = 0;
+  delete builder.order;
   addMessage(state, `${def.name} construction started at ${x},${y}.`, 'info');
   updateVisibility(state);
   return { ok: true, building, reason: `${def.name} construction started.` };
+}
+
+export function buildTurnsFor(state, buildingType) {
+  const turns = BUILDING_TYPES[buildingType]?.buildTurns || 0;
+  return hasLaurel(state, 'masterMasons') ? Math.max(1, turns - 1) : turns;
 }
 
 export function canBuildOn(state, buildingType, x, y) {
@@ -4402,7 +4649,10 @@ function processConstructionAndTraining(state) {
         const spawn = findSpawnNear(state, building.x, building.y, building.faction);
         if (spawn) {
           const unit = addUnit(state, current.unitType, building.faction, spawn.x, spawn.y);
-          if (building.faction === 'olundar') addMessage(state, `${unit.name} musters at ${building.name}.`, 'good');
+          if (building.faction === 'olundar') {
+            addMessage(state, `${unit.name} musters at ${building.name}.`, 'good');
+            if (hasLaurel(state, 'veteranCadre') && unitFights(unit)) grantXp(state, unit, UNIT_RANKS[1].minXp);
+          }
         } else if (building.faction === 'olundar') {
           addMessage(state, `${building.name} cannot muster: all nearby tiles are blocked.`, 'danger');
           current.turnsLeft = 1;
@@ -4454,6 +4704,13 @@ export function incomeForBuilding(state, building) {
   if (building.type === 'mine') {
     if (tile.terrain === 'hills') income.iron = (income.iron || 0) + 3;
     if (tile.terrain === 'ruins') income.gold = (income.gold || 0) + 3;
+  }
+  if (building.faction === 'olundar') {
+    if (building.type === 'farm' && hasLaurel(state, 'granaryLaw')) income.food = (income.food || 0) + 3;
+    if (building.type === 'mine' && hasLaurel(state, 'deepVeins')) {
+      income.iron = (income.iron || 0) + 3;
+      income.gold = (income.gold || 0) + 1;
+    }
   }
   if (building.type === 'watchtower' && tile.terrain === 'hills') income.influence = (income.influence || 0) + 1;
   for (const [resource, amount] of Object.entries(income)) {
@@ -4542,6 +4799,7 @@ function processBlight(state) {
     if (tile?.terrain === 'blight') {
       if (def.faction === 'dead') unit.hp = Math.min(unit.maxHp, unit.hp + 1);
       else if (!nearBuilding(state, unit.x, unit.y, 'shrine', unit.faction, 3)) {
+        if (hasLaurel(state, 'ashWalkers', unit.faction)) continue;
         if (unit.faction !== 'dead' && state.edicts?.active?.id === 'blightWard' && state.edicts.active.turn === state.turn) continue;
         unit.hp -= 1;
         if (unit.faction === 'olundar') addMessage(state, `${unit.name} suffers grave-blight attrition.`, 'danger');
@@ -4600,6 +4858,7 @@ function rallyHealAmount(state, unit) {
   rally += nearbyBuildingRallyHeal(state, unit.x, unit.y);
   if (nearBuilding(state, unit.x, unit.y, 'shrine', 'olundar', 2)) rally += 1;
   if (rally > 0 && unit.fortified > 0) rally += 1;
+  if (hasLaurel(state, 'fieldSurgeons')) rally += rally > 0 ? 2 : 1;
   return rally;
 }
 
@@ -4653,6 +4912,7 @@ function runDeadwalkerTurn(state) {
 
   const capital = olundarCapital(state);
   const deadUnits = state.units.filter((u) => u.faction === 'dead');
+  runCaptains(state, deadUnits);
   for (const unit of deadUnits) {
     if (!state.units.includes(unit)) continue;
     if (unit.march && capital) {
@@ -4706,6 +4966,44 @@ function runDeadwalkerTurn(state) {
       if (target.ref.hp <= 0) destroyBuilding(state, target.ref.id, 'dead');
     }
   }
+}
+
+// The captains' own work each night: menders knit bone, callers raise the fallen.
+const CALLER_RHYTHM = 3;
+function runCaptains(state, deadUnits) {
+  if (state.flags.bossSlain) return;
+  for (const captain of deadUnits) {
+    if (!captain.captain) continue;
+    if (captain.captain.trait === 'mender') {
+      for (const unit of deadUnits) {
+        if (manhattan(unit.x, unit.y, captain.x, captain.y) <= CAPTAIN_REACH) unit.hp = Math.min(unit.maxHp, unit.hp + 2);
+      }
+    } else if (captain.captain.trait === 'caller' && state.turn > captain.captain.since && (state.turn - captain.captain.since) % CALLER_RHYTHM === 0) {
+      const spot = findSpawnNear(state, captain.x, captain.y, 'dead');
+      if (!spot) continue;
+      const raised = addUnit(state, 'boneThrall', 'dead', spot.x, spot.y);
+      raised.march = captain.march;
+      raised.wave = captain.wave;
+      if (isVisible(state, spot.x, spot.y)) addMessage(state, `${captain.name} calls a Bone Thrall out of the ground at ${spot.x},${spot.y}.`, 'danger');
+    }
+  }
+}
+
+// Every march is led by a named captain: the strongest of its ranks, hardened by the
+// Crown. Felling it earns a laurel, so a march is a threat worth riding out to meet.
+function nameCaptain(state, waveId, config, camp) {
+  const ranks = state.units.filter((unit) => unit.faction === 'dead' && unit.wave === waveId);
+  if (!ranks.length || ranks.some((unit) => unit.captain)) return null;
+  const captain = ranks.sort((a, b) => getUnitDef(b).attack - getUnitDef(a).attack || getUnitDef(b).hp - getUnitDef(a).hp || numericId(a.id) - numericId(b.id))[0];
+  const roll = makeRng(`${state.seed}-captain-${camp.marchesSent}`);
+  const traits = Object.keys(CAPTAIN_TRAITS);
+  const offset = Math.floor(makeRng(`${state.seed}-captain-names`)() * CAPTAIN_NAMES.length);
+  const rung = Math.floor(camp.marchesSent / CAPTAIN_NAMES.length);
+  captain.name = `${CAPTAIN_NAMES[(offset + camp.marchesSent) % CAPTAIN_NAMES.length]}${rung ? ' Returned' : ''}`;
+  captain.captain = { trait: traits[Math.floor(roll() * traits.length)], attack: config.captainAttack ?? 1, since: state.turn };
+  captain.maxHp += (config.captainHp ?? 4) + camp.marchesSent;
+  captain.hp = captain.maxHp;
+  return captain;
 }
 
 function breakTheMarches(state) {
@@ -4842,11 +5140,13 @@ function dispatchDeadwalkerMarch(state, config, camp) {
   }
   if (mustered > 0) {
     const goalName = raidTarget ? raidTarget.name : 'Olundar Prime';
+    const captain = nameCaptain(state, waveId, config, camp);
+    const lead = captain ? ` under ${captain.name} (${CAPTAIN_TRAITS[captain.captain.trait].name})` : '';
     if (rally && !joining) {
       camp.waves = [...(camp.waves || []).filter((wave) => !wave.surged), { id: waveId, x: rally.x, y: rally.y, turn: state.turn, surged: false, targetName: raidTarget ? raidTarget.name : null }].slice(-4);
     }
-    addMessage(state, `The Hollow Crown marshals a march of ${mustered} dead toward ${goalName}.${rally && isRevealed(state, rally.x, rally.y) ? ` It will gather at ${rally.x},${rally.y} before it strikes.` : ' It will gather before it strikes.'}`, 'danger');
-    recordTurnEvent(state, { kind: 'march', count: mustered, targetName: raidTarget ? raidTarget.name : null });
+    addMessage(state, `The Hollow Crown marshals a march of ${mustered} dead${lead} toward ${goalName}.${rally && isRevealed(state, rally.x, rally.y) ? ` It will gather at ${rally.x},${rally.y} before it strikes.` : ' It will gather before it strikes.'}`, 'danger');
+    recordTurnEvent(state, { kind: 'march', count: mustered, captain: captain?.name || null, targetName: raidTarget ? raidTarget.name : null });
   }
   return mustered;
 }
@@ -4916,6 +5216,7 @@ export function getMarchWaves(state) {
         x: wave.x,
         y: wave.y,
         size: members.length,
+        captain: members.find((unit) => unit.captain)?.name || null,
         gathered: members.filter((unit) => manhattan(unit.x, unit.y, wave.x, wave.y) <= 3).length,
         revealed: isRevealed(state, wave.x, wave.y),
         turnsLeft: Math.max(0, wave.turn + WAVE_PATIENCE - state.turn)
@@ -5114,6 +5415,7 @@ function numericId(id) {
 // Step a unit along a real route toward an open tile beside the target so marchers
 // reliably navigate mountains, rivers, and rival armies instead of stalling.
 function aiAdvanceToward(state, unit, tx, ty) {
+  if (unit.pinned) return false;
   const def = getUnitDef(unit);
   const goal = openApproachTile(state, unit, tx, ty) || { x: tx, y: ty };
   if (goal) {
@@ -5509,6 +5811,7 @@ function aiAttackPriorityScore(target, options = {}) {
 }
 
 function aiMoveToward(state, unit, tx, ty) {
+  if (unit.pinned) return;
   const def = getUnitDef(unit);
   const options = neighbors4(unit.x, unit.y)
     .filter((p) => canEnter(state, unit, p.x, p.y))
@@ -5567,6 +5870,10 @@ function resetActions(state) {
     unit.hasActed = false;
     unit.moved = false;
     unit.charge = 0;
+    delete unit.pinned;
+    delete unit.braced;
+    delete unit.startX;
+    delete unit.startY;
   }
 }
 
@@ -5647,6 +5954,7 @@ export function deserializeState(json) {
   const state = JSON.parse(json);
   if (state.version !== CURRENT_SAVE_VERSION) throw new Error('Save file version is not compatible with this prototype.');
   normalizeCampaignState(state);
+  normalizeLaurels(state);
   // Older builds lost the flag when Vorgath died to a counterblow, leaving a portal
   // that reformed forever. A loaded campaign with no Hollow Crown left has a broken Crown.
   if (Array.isArray(state.units) && state.status === 'playing' && !state.flags.bossSlain

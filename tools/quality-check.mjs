@@ -1255,7 +1255,7 @@ check('play board stays fast and readable', () => {
   const css = readProjectFile('src/play/play.css');
   assert(index.includes('src="./src/play/main.js"') && index.includes('id="board"') && index.includes('id="dock"') && index.includes('id="endTurn"'), 'The played page should boot the square board and a single command dock.');
   assert(!index.includes('class="map-help"') && !index.includes('id="mapIntel"') && !index.includes('id="mapTurnReport"'), 'The map should not carry a second stack of help, intel, and turn-report overlays.');
-  assert(board.includes('const terrain = document.createElement(\'canvas\')') && board.includes('if (terrainKey !== view.cacheKey)') && board.includes('function paintTerrain') && board.includes('export function movementField'), 'Terrain should be cached, and movement reach should be a flood fill rather than a path search per hover.');
+  assert(board.includes('const terrain = document.createElement(\'canvas\')') && board.includes('if (terrainKey !== view.cacheKey)') && board.includes('function paintTerrain') && board.includes('export { movementField }'), 'Terrain should be cached, and movement reach should be a flood fill rather than a path search per hover.');
   const atlas = readProjectFile('assets/sprites/unit-atlas.svg');
   for (const id of ['scout', 'legionary', 'spearGuard', 'archer', 'cavalry', 'engineer', 'onager', 'boneThrall', 'corpseArcher', 'graveKnight', 'lichBoss']) {
     assert(atlas.includes(`id="${id}"`) && board.includes(`'${id}'`), `Unit ${id} needs its own sprite frame.`);

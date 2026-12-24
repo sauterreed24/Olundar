@@ -1,4 +1,4 @@
-const CACHE_NAME = 'olundar-pwa-v184';
+const CACHE_NAME = 'olundar-pwa-v185';
 const APP_SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -33,6 +33,7 @@ const APP_SHELL_ASSETS = [
   "./data/objectives.json",
   "./data/cosmetics.json",
   "./data/edicts.json",
+  "./data/warcraft.json",
   "./src/audio.js",
   "./src/content.js",
   "./src/cosmetics.js",
@@ -52,6 +53,8 @@ const APP_SHELL_ASSETS = [
   "./src/saveSlots.js",
   "./src/records.js",
   "./src/trials.js",
+  "./src/laurels.js",
+  "./src/orders.js",
   "./src/saveTransfer.js",
   "./src/settings.js",
   "./src/style.css",

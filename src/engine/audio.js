@@ -197,7 +197,11 @@ const COMMAND_AUDIO_CUES = {
   promiseDemand: 'diplomacy',
   fieldOrder: 'diplomacy',
   crisis: 'diplomacy',
-  edict: 'decree'
+  edict: 'decree',
+  warArt: 'attack',
+  laurel: 'glory',
+  standingOrder: 'move',
+  armyMarch: 'fanfare'
 };
 
 export function audioCueForCommand(commandType, result = null) {

@@ -32,6 +32,7 @@ import {
   UNIT_RANKS,
   unitRank
 } from '../rules.js';
+import { movementField } from '../orders.js';
 
 const TERRAIN_INK = {
   plains: ['#b7c85a', '#e4f0a4', '#6f8a2e'],
@@ -172,28 +173,7 @@ export function loadUnitSprites() {
   });
 }
 
-export function movementField(state, unit) {
-  if (!canStillMove(unit)) return new Map();
-  const range = effectiveMoveRange(state, unit);
-  const costs = new Map([[key(unit.x, unit.y), 0]]);
-  const queue = [{ x: unit.x, y: unit.y, cost: 0 }];
-  while (queue.length) {
-    queue.sort((a, b) => a.cost - b.cost);
-    const current = queue.shift();
-    for (const next of neighbors4(current.x, current.y)) {
-      if (!canEnter(state, unit, next.x, next.y)) continue;
-      const step = Math.min(moveCostFor(state, unit, next.x, next.y, current), range);
-      const cost = current.cost + step;
-      if (cost > range) continue;
-      const id = key(next.x, next.y);
-      if (costs.has(id) && costs.get(id) <= cost) continue;
-      costs.set(id, cost);
-      queue.push({ x: next.x, y: next.y, cost });
-    }
-  }
-  costs.delete(key(unit.x, unit.y));
-  return costs;
-}
+export { movementField };
 
 function enemyReachOrigins(state, enemy, capital) {
   const origins = [{ x: enemy.x, y: enemy.y }];

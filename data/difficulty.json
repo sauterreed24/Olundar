@@ -25,7 +25,9 @@
       "size": 2,
       "growth": 1,
       "cap": 6,
-      "menacePerTurn": 1
+      "menacePerTurn": 1,
+      "captainHp": 2,
+      "captainAttack": 0
     },
     "raids": {
       "turns": [
@@ -53,7 +55,9 @@
       "size": 3,
       "growth": 1,
       "cap": 8,
-      "menacePerTurn": 1
+      "menacePerTurn": 1,
+      "captainHp": 4,
+      "captainAttack": 1
     },
     "raids": {
       "turns": [
@@ -87,7 +91,9 @@
       "size": 3,
       "growth": 1,
       "cap": 10,
-      "menacePerTurn": 2
+      "menacePerTurn": 2,
+      "captainHp": 6,
+      "captainAttack": 1
     },
     "raids": {
       "turns": [
@@ -123,7 +129,9 @@
       "size": 4,
       "growth": 1,
       "cap": 12,
-      "menacePerTurn": 2
+      "menacePerTurn": 2,
+      "captainHp": 8,
+      "captainAttack": 2
     },
     "raids": {
       "turns": [
