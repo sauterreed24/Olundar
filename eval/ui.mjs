@@ -291,8 +291,8 @@ await step('Trials switch on via New dialog or ?try= and keep saves separate fro
   await page.waitForTimeout(250);
 
   // URL flag ?try=court activates the trial directly
-  const urlTab = await page.context().newPage();
-  await urlTab.goto(`${base}/?try=court`, { waitUntil: 'networkidle' });
+  const urlTab = await browser.newPage();
+  await urlTab.goto(new URL('?try=court', base).href, { waitUntil: 'networkidle' });
   await urlTab.waitForTimeout(400);
   const urlDock = await urlTab.$eval('#dock', (el) => el.innerText);
   await urlTab.close();

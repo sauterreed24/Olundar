@@ -181,7 +181,7 @@ function boot() {
   canvas.addEventListener('pointercancel', onPointerCancel);
   canvas.addEventListener('lostpointercapture', onPointerCancel);
   canvas.addEventListener('pointerleave', () => {
-    if (!armedStrike && !touchInspect) hover = null;
+    if (!armedStrike && !armedRoad && !armedArt?.targetId && !touchInspect) hover = null;
     paint();
     renderGlance();
   });
@@ -388,7 +388,7 @@ function companyRoster() {
       posted.has(unit.id) && unit.fortified > 0 ? 'holds' : '',
       posted.has(unit.id) && !(unit.fortified > 0) ? 'posted' : ''
     ].filter(Boolean).join(' ');
-    const name = unit.name.split(' ').slice(-1)[0];
+    const name = shortName(unit);
     const key = index < 9 ? `<span class="seat-key">${index + 1}</span>` : '';
     const guard = unit.fortified > 0 ? `<span class="seat-guard">${unit.fortified}</span>` : '';
     const fresh = freshCompany.has(unit.id) ? '<span class="seat-new">new</span>' : '';
@@ -425,7 +425,7 @@ function comingCompany() {
 }
 
 function comingSeat(seat) {
-  const short = seat.name.split(' ').slice(-1)[0];
+  const short = shortName(seat);
   const classes = [
     'coming',
     seat.buildingId === state.selectedBuildingId ? 'current' : '',
@@ -469,7 +469,7 @@ function selectedGlance() {
     const extra = holdingLine(state, building);
     const postedUnits = stoodBeside(state, building);
     const postedIds = new Set(postedUnits.map((unit) => unit.id));
-    const short = (unit) => unit.name.split(' ').slice(-1)[0];
+    const short = (unit) => shortName(unit);
     const posture = (units, one, many) => units.length ? `${spokenList(units.map(short))} ${units.length === 1 ? one : many} here` : '';
     const holders = postedUnits.filter((unit) => unit.fortified > 0);
     const standers = postedUnits.filter((unit) => !(unit.fortified > 0));
@@ -501,7 +501,7 @@ function owingPhrase() {
   if (!owing.length) return '';
   const shown = owing.slice(0, 4).map((unit) => {
     const index = company.indexOf(unit);
-    const short = unit.name.split(' ').slice(-1)[0];
+    const short = shortName(unit);
     return index < 9 ? `${index + 1} ${short}` : short;
   });
   const rest = owing.length - shown.length;
@@ -1864,6 +1864,7 @@ function actOnTile(tile, pointerType = 'mouse', wholeArmy = false) {
       playAudioCue('select');
       renderDock();
       paint();
+      notice(`${visibleUnit.name}: ${artSummary(forecastWarArt(state, selected.id, visibleUnit.id), selected)}. Tap again to confirm.`, 'info');
       return;
     }
     clearArmedStrike();
@@ -2426,6 +2427,11 @@ function musterWalks(units, halls) {
     walks.set(pair.id, halls[pair.index]);
   }
   return walks;
+}
+
+// "Field Engineer (Scarred)" is still the Engineer on a seat label.
+function shortName(unit) {
+  return String(unit.name || '').replace(/\s*\([^)]*\)\s*$/, '').split(' ').slice(-1)[0];
 }
 
 function arrivalLine(units) {

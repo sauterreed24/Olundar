@@ -1471,6 +1471,8 @@ function paintMinimap(ctx, state, frame, selectedUnit, field, route = [], sites 
 }
 
 export function warClock(state) {
+  if (state.status === 'won') return { title: 'The Portal is broken', detail: 'The dead lie still. Olundar stands.' };
+  if (state.status === 'lost') return { title: 'Olundar has fallen', detail: 'The dead hold the valley.' };
   const camp = getDeadwalkerCampaign(state);
   const council = getWarCouncil(state);
   const detail = camp.marchesSent
