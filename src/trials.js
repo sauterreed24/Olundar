@@ -11,8 +11,8 @@ export const TRIALS = {
   court: {
     id: 'court',
     name: "Vorgath's Court",
-    short: 'Vorgath guards the portal',
-    summary: 'Vorgath stays within 6 tiles of the Bone Portal instead of wandering west, keeping the Hollow Crown as the final siege climax.'
+    short: 'Vorgath never leaves his gate',
+    summary: 'Vorgath keeps within 3 tiles of the Bone Portal instead of 6, so he and his gate must be broken together.'
   },
   raiders: {
     id: 'raiders',

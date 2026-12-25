@@ -694,6 +694,8 @@ function placeInitialWorld(state) {
   u('legionary', 'olundar', 8, 16);
   u('archer', 'olundar', 6, 15);
   u('engineer', 'olundar', 8, 18);
+  u('engineer', 'olundar', 6, 18);
+  u('spearGuard', 'olundar', 9, 15);
 
   b('city', 'dawn', 14, 5, { name: 'Aureate Hill' });
   b('watchtower', 'dawn', 13, 6);
@@ -1256,7 +1258,8 @@ function aftermathMissionSummary(active, recent, archiveCount = 0) {
 export function getEndTurnWarnings(state) {
   if (state.status !== 'playing') return [];
   const warnings = [];
-  const ready = getReadyOlundarUnits(state);
+  // A company that broke a foe has done its duty. Its second strike is a gift, not a debt.
+  const ready = getReadyOlundarUnits(state).filter((unit) => !unit.routed);
   if (ready.length) {
     warnings.push(`${ready.length} Olundaran unit${ready.length === 1 ? ' is' : 's are'} still ready: ${ready.slice(0, 4).map((unit) => unit.name).join(', ')}${ready.length > 4 ? '...' : ''}.`);
   }
@@ -1284,7 +1287,7 @@ export function getWarCouncil(state) {
     // Each unshift lands above the last, so these run from least to most urgent.
     if (homeIsBare(state)) priorities.unshift({ tone: 'danger', urgent: true, text: 'Olundar Prime stands nearly unguarded. Barrows open near home, so keep three companies within reach of the walls.' });
     if (camp.breaking) priorities.unshift({ tone: 'danger', urgent: true, text: 'Vorgath has fallen. Tonight the horde turns on Olundar Prime. Send companies home, and march the rest on the Bone Portal.' });
-    if (camp.lastMarch) priorities.unshift({ tone: 'danger', urgent: true, text: 'The Last March is on Olundar Prime. Break the Bone Portal to end it, and keep a guard at the walls until it falls.' });
+    if (camp.lastMarch) priorities.unshift({ tone: 'danger', urgent: true, text: `The Last March is on Olundar Prime. The Bone Portal lasts ${portalNightsLeft(state)} more night${portalNightsLeft(state) === 1 ? '' : 's'}. Break it sooner, or hold the walls until it goes.` });
     const seat = olundarCapital(state);
     if (seat && state.flags.gatesHeld === state.turn) priorities.unshift({ tone: 'danger', urgent: true, text: `The gates held, and ${seat.name} stands at ${seat.hp} HP. They will not hold again: clear the dead from the walls now.` });
     const tower = watchSite(state);
@@ -2728,8 +2731,10 @@ export function getDeadwalkerCampaign(state) {
     broken: Boolean(state.flags.bossSlain),
     // Vorgath fell this turn and the horde has not turned yet.
     breaking: Boolean(state.flags.bossSlain) && !camp.broken && state.status === 'playing',
-    lastMarch: camp.lastMarch ? { turnsLeft: Math.max(1, camp.lastMarch.next - state.turn), marching: marchers.length } : null,
+    lastMarch: camp.lastMarch ? { nights: portalNightsLeft(state), turnsLeft: Math.max(1, camp.lastMarch.next - state.turn), marching: marchers.length } : null,
     remaining: state.units.filter((unit) => unit.faction === 'dead').length,
+    dusk: config.dusk || 0,
+    longNight: longNightLevel(state, config),
     summary
   };
 }
@@ -3319,7 +3324,7 @@ export function strikeModifiers(state, attacker, defender) {
   add('charge', chargeBonus(state, attacker));
   add('pincer', pincerBonus(state, attacker, defender));
   if (attacker.faction === 'olundar') {
-    if (hasLaurel(state, 'volleyDrill') && aDef.tags.includes('ranged') && !attacker.moved) add('volley drill', 2);
+    if (hasLaurel(state, 'volleyDrill') && aDef.tags.includes('ranged') && !attacker.moved && !attacker.marched) add('volley drill', 2);
     if (hasLaurel(state, 'crownbreakers') && (defender.captain || dDef.tags.includes('boss'))) add('crownbreakers', 2);
     if (hasLaurel(state, 'sunOiledBlades') && dDef.tags.includes('undead') && tileAt(state, defender.x, defender.y)?.terrain === 'blight') add('sun-oil', 2);
     if (defender.marked === state.turn) add('marked', 2);
@@ -3734,8 +3739,20 @@ function resolveUnitStrike(state, forecast, attackerId, defenderId) {
     counter: counter ? counter.damage : 0,
     counterLethal: Boolean(counter?.lethal)
   });
+  const rout = lethal && grantRout(attacker);
   updateVisibility(state);
-  return { ...forecast, ok: true, damage, targetDestroyed: lethal, triumph, scarredName, spoils, promotion, counterDamage: counter?.damage || 0, attackerDestroyed: Boolean(counter?.lethal) };
+  return { ...forecast, ok: true, damage, targetDestroyed: lethal, rout, triumph, scarredName, spoils, promotion, counterDamage: counter?.damage || 0, attackerDestroyed: Boolean(counter?.lethal) };
+}
+
+// Rout: a company that fells a foe may march and strike once more the same turn.
+function grantRout(unit) {
+  if (unit.faction !== 'olundar' || unit.routed || unit.hp <= 0) return false;
+  unit.routed = true;
+  if (unit.moved) unit.marched = true;
+  unit.hasActed = false;
+  unit.moved = false;
+  unit.charge = 0;
+  return true;
 }
 
 // A defender that survives a melee blow strikes back at half strength. Ranged
@@ -4091,6 +4108,7 @@ export function useWarArt(state, unitId, targetId = null) {
     unit.y = forecast.wheel.y;
   }
   const scorched = [];
+  let rout = Boolean(result.rout);
   for (const hit of forecast.splash || []) {
     const other = state.units.find((u) => u.id === hit.id);
     if (!other) continue;
@@ -4101,14 +4119,15 @@ export function useWarArt(state, unitId, targetId = null) {
     if (state.units.includes(unit)) grantXp(state, unit, 2);
     if (other.faction === 'dead') claimSpoils(state, other.type);
     addMessage(state, `${other.name} burns in the firepot.`, 'good');
+    if (state.units.includes(unit) && grantRout(unit)) rout = true;
   }
   updateVisibility(state);
-  return { ...result, art: art.id, splash: scorched, reason: `${art.name}. ${forecast.note || ''}`.trim() };
+  return { ...result, rout, art: art.id, splash: scorched, reason: `${art.name}. ${forecast.note || ''}`.trim() };
 }
 
 function calculateBuildingDamage(state, attacker, building) {
   const def = getUnitDef(attacker);
-  let damage = def.attack + unitRank(attacker).attack;
+  let damage = def.attack + unitRank(attacker).attack + armsOf(attacker);
   if (attacker.faction === 'olundar' && hasTrial(state, 'coffers') && state.edicts?.sunSteelTurn === state.turn) damage += 2;
   if (def.tags.includes('siege')) damage += hasLaurel(state, 'siegeTrain', attacker.faction) ? 10 : 6;
   if (building.type === 'portal' && !state.flags.bossSlain) {
@@ -4122,7 +4141,7 @@ function calculateUnitDamage(state, attacker, defender) {
   const dDef = getUnitDef(defender);
   const defenderTile = tileAt(state, defender.x, defender.y);
   const attackerTile = tileAt(state, attacker.x, attacker.y);
-  let damage = aDef.attack + unitRank(attacker).attack;
+  let damage = aDef.attack + unitRank(attacker).attack + armsOf(attacker);
   for (const modifier of strikeModifiers(state, attacker, defender)) damage += modifier.amount;
   if (attacker.faction === 'olundar' && hasTrial(state, 'coffers') && state.edicts?.sunSteelTurn === state.turn) damage += 2;
   damage -= dDef.armor;
@@ -4137,6 +4156,18 @@ function calculateUnitDamage(state, attacker, defender) {
   return Math.max(1, damage);
 }
 
+// Vorgath is held together by what serves him. Every captain felled and every deadwork razed
+// takes some of his strength, so holding the valley well also shortens the war.
+export const CROWN_TOLL = 4;
+const CROWN_FLOOR = 18;
+function weakenCrown(state) {
+  const boss = state.units.find((u) => u.type === 'lichBoss' && u.faction === 'dead');
+  if (!boss || boss.maxHp <= CROWN_FLOOR) return;
+  boss.maxHp = Math.max(CROWN_FLOOR, boss.maxHp - CROWN_TOLL);
+  boss.hp = Math.min(boss.hp, boss.maxHp);
+  addMessage(state, `The Hollow Crown dims. Vorgath can stand no more than ${boss.maxHp} wounds now.`, 'good');
+}
+
 function removeUnit(state, unitId, felledBy = null) {
   const fallen = state.units.find((u) => u.id === unitId);
   state.units = state.units.filter((u) => u.id !== unitId);
@@ -4147,6 +4178,7 @@ function removeUnit(state, unitId, felledBy = null) {
     if (isVisible(state, fallen.x, fallen.y)) addMessage(state, `${fallen.name} is cast down and the march loses its voice.`, 'good');
   } else if (fallen?.captain && state.laurels) {
     state.laurels.captainsSlain += 1;
+    weakenCrown(state);
     recordTurnEvent(state, { kind: 'captain', name: fallen.name, x: fallen.x, y: fallen.y });
     addMessage(state, offerLaurel(state, 'captain', fallen.name)
       ? `${fallen.name} is cast down and the march loses its voice. Choose a laurel.`
@@ -4185,6 +4217,7 @@ function destroyBuilding(state, buildingId, attackerFaction = null) {
     } else if (building.faction === 'dead' && attackerFaction === 'olundar') {
       if (building.type !== 'portal') {
         state.flags.deadStrongholdsDestroyed = (state.flags.deadStrongholdsDestroyed || 0) + 1;
+        weakenCrown(state);
         if (state.laurels && !state.laurels.stronghold) {
           state.laurels.stronghold = true;
           if (offerLaurel(state, 'stronghold', building.name)) addMessage(state, `${building.name} is razed. A laurel is owed to the companies that broke it.`, 'good');
@@ -4199,6 +4232,64 @@ function destroyBuilding(state, buildingId, attackerFaction = null) {
   if (state.selectedBuildingId === buildingId) state.selectedBuildingId = null;
 }
 
+// Olundar fields few companies, and each one matters. The realm flies a set number of war
+// banners: every kind of hall it raises, and every tier of the capital, adds one. Scouts
+// and engineers march under none.
+export const BASE_BANNERS = 7;
+const BANNER_HALLS = ['barracks', 'archeryYard', 'stable', 'workshop', 'outpost'];
+const needsBanner = (unitType) => !['engineer', 'scout'].includes(unitType);
+
+export function bannerStatus(state) {
+  const own = state.buildings.filter((b) => b.faction === 'olundar');
+  const halls = BANNER_HALLS.map((type) => ({ type, name: BUILDING_TYPES[type].name, raised: own.some((b) => b.type === type && b.turnsLeft <= 0) }));
+  const capital = own.find((b) => b.type === 'city');
+  const used = state.units.filter((u) => u.faction === 'olundar' && needsBanner(u.type)).length
+    + own.reduce((sum, b) => sum + (b.queue || []).filter((entry) => needsBanner(entry.unitType)).length, 0);
+  const limit = BASE_BANNERS + halls.filter((hall) => hall.raised).length + (capital?.upgraded || 0);
+  return { used, limit, free: Math.max(0, limit - used), halls };
+}
+
+// Arms: wood, iron and gold put better steel in a company's hands, for good. It is where a rich
+// realm turns its stores into strength once the banners are full.
+export const ARMS_TIERS = [
+  { name: 'Tempered arms', cost: { wood: 16, iron: 5, gold: 14 } },
+  { name: 'Sun-forged arms', cost: { wood: 34, iron: 18, gold: 28 } },
+  { name: 'Arms of the First Legion', cost: { wood: 60, iron: 40, gold: 48 } }
+];
+export const ARMS_HP = 4;
+
+// What a company strikes with before ground, friends, and laurels: the number its card shows.
+export function attackOf(unit) {
+  return getUnitDef(unit).attack + unitRank(unit).attack + armsOf(unit) + (unit.bound || 0) + (unit.captain?.attack || 0);
+}
+
+export function armsOf(unit) {
+  return unit?.arms || 0;
+}
+
+export function armsOffer(state, unit) {
+  if (!unit || unit.faction !== 'olundar' || !needsBanner(unit.type)) return null;
+  const next = ARMS_TIERS[armsOf(unit)];
+  if (!next) return null;
+  if (!isTileSupplied(state, unit.x, unit.y)) return { ...next, ok: false, reason: 'Bring the company within supply of a city, outpost, or road to re-arm it.' };
+  if (!canAfford(state.factions.olundar.resources, next.cost)) return { ...next, ok: false, reason: `Need ${formatCost(missingCost(state.factions.olundar.resources, next.cost))}.` };
+  return { ...next, ok: true, reason: '' };
+}
+
+export function armCompany(state, unitId) {
+  const unit = state.units.find((u) => u.id === unitId);
+  if (!unit) return { ok: false, reason: 'Unit not found.' };
+  const offer = armsOffer(state, unit);
+  if (!offer) return { ok: false, reason: `${unit.name} can carry no better arms.` };
+  if (!offer.ok) return { ok: false, reason: offer.reason };
+  payCost(state.factions.olundar.resources, offer.cost);
+  unit.arms = armsOf(unit) + 1;
+  unit.maxHp += ARMS_HP;
+  unit.hp = Math.min(unit.maxHp, unit.hp + ARMS_HP);
+  addMessage(state, `${unit.name} takes up ${offer.name.toLowerCase()}: +1 attack, +${ARMS_HP} health.`, 'good');
+  return { ok: true, reason: `${unit.name} takes up ${offer.name.toLowerCase()}.`, unitId: unit.id };
+}
+
 export function startTraining(state, buildingId, unitType) {
   const building = state.buildings.find((b) => b.id === buildingId);
   const unitDef = UNIT_TYPES[unitType];
@@ -4208,6 +4299,7 @@ export function startTraining(state, buildingId, unitType) {
   const bDef = getBuildingDef(building);
   if (!bDef.trains.includes(unitType)) return { ok: false, reason: `${bDef.name} cannot train ${unitDef.name}.` };
   if (building.queue.length >= trainingQueueLimit(building)) return { ok: false, reason: 'Training queue is full.' };
+  if (needsBanner(unitType) && !bannerStatus(state).free) return { ok: false, reason: 'Every war banner is taken. A new kind of hall or a higher tier of Olundar Prime adds one.' };
   const resources = state.factions.olundar.resources;
   if (!canAfford(resources, unitDef.cost)) return { ok: false, reason: `Need ${formatCost(missingCost(resources, unitDef.cost))}.` };
   payCost(resources, unitDef.cost);
@@ -4950,7 +5042,7 @@ export function getRallyForecast(state, unit) {
 
 function rallyHealAmount(state, unit) {
   let rally = 0;
-  if (nearFriendlyHaven(state, unit.x, unit.y)) rally += 2;
+  if (nearFriendlyHaven(state, unit.x, unit.y)) rally += 4;
   rally += nearbyBuildingRallyHeal(state, unit.x, unit.y);
   if (nearBuilding(state, unit.x, unit.y, 'shrine', 'olundar', 2)) rally += 1;
   if (rally > 0 && unit.fortified > 0) rally += 1;
@@ -5027,7 +5119,7 @@ function runHomeWatch(state) {
 
 function runNonPlayerTurns(state) {
   runDeadwalkerTurn(state);
-  for (const factionId of ['dawn', 'veyr', 'mire']) runLivingAiTurn(state, factionId);
+  for (const factionId of ['dawn', 'veyr', 'mire']) if (state.status === 'playing') runLivingAiTurn(state, factionId);
 }
 
 function runDeadwalkerTurn(state) {
@@ -5039,6 +5131,8 @@ function runDeadwalkerTurn(state) {
   if (broken) {
     beginLastMarch(state);
     advanceLastMarch(state);
+    // The Portal went in the night: the war is over, and nobody strikes another blow.
+    if (state.status !== 'playing') return;
     if (state.deadwalker.lastMarch) advanceBarrowRaids(state);
   }
   if (!broken && state.turn >= pressure.startTurn && state.turn % pressure.thrallEvery === 0) spawnUndeadFrom(state, 'portal', 'boneThrall');
@@ -5075,7 +5169,7 @@ function runDeadwalkerTurn(state) {
       if (!aiTryAttack(state, unit, quarry) && stuck) aiTryAttack(state, unit, { priorityUnitType: 'onager' });
       continue;
     }
-    if (hasTrial(state, 'court') && unit.type === 'lichBoss') {
+    if (unit.type === 'lichBoss') {
       runVorgathCourtTurn(state, unit);
       continue;
     }
@@ -5183,7 +5277,7 @@ function beginLastMarch(state) {
   }
   const turned = horde.size;
   camp.lastMarch = { turn: state.turn, next: state.turn + config.every, sent: 0 };
-  addMessage(state, `The Last March: with Vorgath slain, ${turned} masterless dead turn on Olundar Prime, and the Bone Portal will pour out more until it is broken.`, 'danger');
+  addMessage(state, `The Last March: with Vorgath slain, ${turned} masterless dead turn on Olundar Prime. The Bone Portal pours out more, but it is tearing itself apart: ${portalNightsLeft(state)} nights and it is gone. Break it sooner, or hold.`, 'danger');
   recordTurnEvent(state, { kind: 'broken', count: turned });
 }
 
@@ -5192,10 +5286,26 @@ function lastMarchConfigFor(state) {
   return { ...preset };
 }
 
+// With no will to hold it open the Portal tears itself apart, a little each night. The last
+// act is a race with a known end: break it sooner, or hold Olundar Prime until it goes.
+export const PORTAL_CRUMBLE = 4;
+export function portalNightsLeft(state) {
+  const portal = state.buildings.find((b) => b.type === 'portal' && b.faction === 'dead');
+  return portal && state.flags.bossSlain ? Math.ceil(portal.hp / PORTAL_CRUMBLE) : 0;
+}
+function crumblePortal(state, portal) {
+  portal.hp -= PORTAL_CRUMBLE;
+  if (portal.hp > 0) return;
+  addMessage(state, 'The Bone Portal tears itself apart. Olundar Prime has outlasted the dead.', 'good');
+  destroyBuilding(state, portal.id, null);
+}
+
 function advanceLastMarch(state) {
   const last = state.deadwalker?.lastMarch;
   const portal = state.buildings.find((b) => b.type === 'portal' && b.faction === 'dead');
-  if (!last || !portal || state.turn < last.next) return;
+  if (!last || !portal) return;
+  if (state.turn > last.turn) crumblePortal(state, portal);
+  if (state.status !== 'playing' || state.turn < last.next) return;
   const config = lastMarchConfigFor(state);
   const size = Math.min(config.cap, config.size + Math.floor(last.sent * config.growth));
   const ranks = marchComposition(state.deadwalker.menace);
@@ -5229,18 +5339,22 @@ function advanceDeadwalkerMarch(state, pressure) {
   const config = marchConfigFor(state);
   const camp = state.deadwalker;
   camp.menace += config.menacePerTurn;
+  if (state.turn === config.dusk) addMessage(state, 'The Long Night begins. From now on every march comes sooner and stronger than the last. Carry the war to Vorgath.', 'danger');
   if (state.turn < camp.nextMarchTurn) return null;
   const dispatched = dispatchDeadwalkerMarch(state, config, camp);
   camp.marchesSent += 1;
   camp.lastMarchTurn = state.turn;
   camp.lastMarchSize = dispatched;
-  camp.nextMarchTurn = state.turn + Math.max(2, config.interval);
+  camp.nextMarchTurn = state.turn + Math.max(3, config.interval - longNightLevel(state, config));
   return dispatched;
 }
 
-const VORGATH_COURT_RADIUS = 6;
+// Vorgath waits for you at the Bone Portal: he hunts whoever enters his court and never
+// strays from it. The trial draws the court tighter, so the siege is fought at the gate.
+const courtRadius = (state) => (hasTrial(state, 'court') ? 3 : 6);
 
 function runVorgathCourtTurn(state, boss) {
+  const court = courtRadius(state);
   if (aiTryAttack(state, boss)) return;
   const portal = state.buildings.find((b) => b.type === 'portal');
   if (!portal) {
@@ -5249,19 +5363,25 @@ function runVorgathCourtTurn(state, boss) {
     aiTryAttack(state, boss);
     return;
   }
-  const intruder = nearestLivingTarget(state, portal.x, portal.y, VORGATH_COURT_RADIUS);
+  // In the tight court he also answers whoever comes close enough to shoot him.
+  const intruder = nearestLivingTarget(state, portal.x, portal.y, court)
+    || (hasTrial(state, 'court') ? nearestLivingTarget(state, boss.x, boss.y, court + 1) : null);
   const goal = intruder ? { x: intruder.x, y: intruder.y } : (manhattan(boss.x, boss.y, portal.x, portal.y) > 2 ? portal : null);
   if (goal) {
     const def = getUnitDef(boss);
     const options = neighbors4(boss.x, boss.y)
       .filter((p) => canEnter(state, boss, p.x, p.y))
-      .filter((p) => manhattan(p.x, p.y, portal.x, portal.y) <= VORGATH_COURT_RADIUS || manhattan(p.x, p.y, portal.x, portal.y) < manhattan(boss.x, boss.y, portal.x, portal.y))
+      .filter((p) => manhattan(p.x, p.y, portal.x, portal.y) <= court || manhattan(p.x, p.y, portal.x, portal.y) < manhattan(boss.x, boss.y, portal.x, portal.y))
       .map((p) => ({ ...p, cost: Math.min(moveCostFor(state, boss, p.x, p.y, boss), def.move), dist: manhattan(p.x, p.y, goal.x, goal.y) }))
       .filter((p) => p.cost <= def.move)
       .sort((a, b) => (a.dist + a.cost * 0.2) - (b.dist + b.cost * 0.2));
-    if (options[0] && options[0].dist < manhattan(boss.x, boss.y, goal.x, goal.y)) {
-      boss.x = options[0].x;
-      boss.y = options[0].y;
+    const stepped = options[0] && options[0].dist < manhattan(boss.x, boss.y, goal.x, goal.y);
+    // Out of reach at the edge of his court, he falls back to the gate instead of standing to be shot.
+    const home = options.find((p) => manhattan(p.x, p.y, portal.x, portal.y) < manhattan(boss.x, boss.y, portal.x, portal.y));
+    const step = stepped ? options[0] : hasTrial(state, 'court') && intruder && manhattan(boss.x, boss.y, portal.x, portal.y) > 1 ? home : null;
+    if (step) {
+      boss.x = step.x;
+      boss.y = step.y;
       boss.hasActed = true;
     }
   }
@@ -5286,10 +5406,17 @@ function raidersMarchTarget(state, capital, origin, camp) {
   return holdings[0] || null;
 }
 
+const MAX_MARCHERS = 30;
+
 function dispatchDeadwalkerMarch(state, config, camp) {
   const capital = olundarCapital(state);
   if (!capital) return 0;
-  const size = marchSizeFor(state, config, camp);
+  // Beyond this many on the road at once a march adds weight, not numbers.
+  const afoot = state.units.filter((unit) => unit.faction === 'dead' && unit.march).length;
+  const size = Math.max(3, Math.min(marchSizeFor(state, config, camp), MAX_MARCHERS - afoot));
+  const night = longNightLevel(state, config);
+  const boundHp = (config.boundHp || 0) + night * 2;
+  const boundAttack = (config.boundAttack || 0) + night;
   let mustered = 0;
   const origin = forwardDeadwork(state, capital);
   const raidTarget = raidersMarchTarget(state, capital, origin, camp);
@@ -5304,10 +5431,11 @@ function dispatchDeadwalkerMarch(state, config, camp) {
     unit.march = true;
     unit.wave = waveId;
     if (raidTarget) unit.marchTargetId = raidTarget.id;
-    // On the hardest rung the Crown binds its marchers tighter than common dead.
-    if (config.boundHp || config.boundAttack) {
-      unit.bound = config.boundAttack || 0;
-      unit.maxHp += config.boundHp || 0;
+    // On the hardest rung, and everywhere in the Long Night, the Crown binds its marchers
+    // tighter than common dead.
+    if (boundHp || boundAttack) {
+      unit.bound = boundAttack;
+      unit.maxHp += boundHp;
       unit.hp = unit.maxHp;
     }
   };
@@ -5538,8 +5666,14 @@ function olundarFieldArmy(state) {
 // The Crown answers strength: a large standing army draws a larger march (one more
 // marcher per five companies, at most three beyond the difficulty cap), and a wall
 // of archers draws armored grave knights. Turtling buys time, never safety.
+// The Long Night: a war left unfinished gets worse. From `dusk` on, the marches come faster
+// and one stronger every few turns, with no upper bound.
+export function longNightLevel(state, config = marchConfigFor(state)) {
+  return config.dusk && state.turn >= config.dusk ? 1 + Math.floor((state.turn - config.dusk) / 7) : 0;
+}
+
 function marchSizeFor(state, config, camp) {
-  const base = Math.floor(Math.min(config.cap || Infinity, config.size + config.growth * camp.marchesSent));
+  const base = Math.floor(Math.min(config.cap || Infinity, config.size + config.growth * camp.marchesSent)) + Math.min(4, longNightLevel(state, config));
   const answer = Math.min(3, Math.floor(olundarFieldArmy(state).total / 5));
   return base + answer;
 }
@@ -5737,7 +5871,10 @@ function spawnUndeadFrom(state, buildingType, unitType) {
   }
 }
 
+// The dead hold only so much ground at once, so every work razed is ground won.
+const MAX_DEADWORKS = 5;
 function growDeadwalkerOutpost(state) {
+  if (state.buildings.filter((b) => b.faction === 'dead' && b.type !== 'portal').length >= MAX_DEADWORKS) return;
   const candidates = [];
   for (const building of state.buildings.filter((b) => b.faction === 'dead')) {
     for (let y = building.y - 4; y <= building.y + 4; y += 1) {
@@ -6051,20 +6188,31 @@ function aiAttackPriorityScore(target, options = {}) {
   return score;
 }
 
+// A house sworn by Survival Pact marches two tiles a turn, and stops short to strike what it
+// meets. The others keep their old, wary pace.
 function aiMoveToward(state, unit, tx, ty) {
   if (unit.pinned) return;
   const def = getUnitDef(unit);
-  const options = neighbors4(unit.x, unit.y)
-    .filter((p) => canEnter(state, unit, p.x, p.y))
-    .map((p) => ({ ...p, cost: Math.min(moveCostFor(state, unit, p.x, p.y, unit), def.move), dist: manhattan(p.x, p.y, tx, ty) }))
-    .filter((p) => p.cost <= def.move)
-    .sort((a, b) => (a.dist + a.cost * 0.2) - (b.dist + b.cost * 0.2));
-  const pick = options[0];
-  if (pick) {
+  let budget = def.move;
+  const paces = state.factions.olundar?.pacts?.[unit.faction] ? 2 : 1;
+  for (let pace = 0; pace < paces; pace += 1) {
+    if (pace && (manhattan(unit.x, unit.y, tx, ty) <= 1 || hasFoeInReach(state, unit, def.range))) return;
+    const here = manhattan(unit.x, unit.y, tx, ty);
+    const pick = neighbors4(unit.x, unit.y)
+      .filter((p) => canEnter(state, unit, p.x, p.y))
+      .map((p) => ({ ...p, cost: Math.min(moveCostFor(state, unit, p.x, p.y, unit), def.move), dist: manhattan(p.x, p.y, tx, ty) }))
+      .filter((p) => p.cost <= budget && (!pace || p.dist < here))
+      .sort((a, b) => (a.dist + a.cost * 0.2) - (b.dist + b.cost * 0.2))[0];
+    if (!pick) return;
+    budget -= pick.cost;
     unit.x = pick.x;
     unit.y = pick.y;
     unit.hasActed = true;
   }
+}
+
+function hasFoeInReach(state, unit, range) {
+  return state.units.some((foe) => manhattan(unit.x, unit.y, foe.x, foe.y) <= range && isEnemy(state, unit.faction, foe.faction) && !standsAside(state, unit.faction, foe));
 }
 
 function nearestLivingTarget(state, x, y, maxDistance = Infinity) {
@@ -6111,6 +6259,8 @@ function resetActions(state) {
     unit.hasActed = false;
     unit.moved = false;
     unit.charge = 0;
+    delete unit.routed;
+    delete unit.marched;
     delete unit.pinned;
     delete unit.braced;
     delete unit.startX;
@@ -6223,6 +6373,7 @@ function normalizeUnitMarks(state) {
       else delete unit.captain;
     }
     for (const field of ['bound', 'marked', 'artReady']) if (field in unit) unit[field] = whole(unit[field]);
+    if (unit.arms !== undefined && !(Number.isInteger(unit.arms) && unit.arms >= 0 && unit.arms <= ARMS_TIERS.length)) delete unit.arms;
     if (!unit.order) continue;
     const { type, x, y, pace } = unit.order;
     const sound = ['explore', 'sentry'].includes(type) || (type === 'march' && Number.isInteger(x) && Number.isInteger(y) && inBounds(x, y));

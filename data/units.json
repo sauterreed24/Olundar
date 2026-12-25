@@ -8,7 +8,7 @@
     "hp": 8,
     "attack": 2,
     "range": 1,
-    "move": 4,
+    "move": 5,
     "sight": 5,
     "armor": 0,
     "upkeep": {
@@ -19,7 +19,7 @@
       "wood": 4,
       "gold": 4
     },
-    "trainTurns": 2,
+    "trainTurns": 1,
     "requires": [
       "city"
     ],
@@ -38,7 +38,7 @@
     "hp": 16,
     "attack": 5,
     "range": 1,
-    "move": 2,
+    "move": 3,
     "sight": 3,
     "armor": 2,
     "upkeep": {
@@ -51,7 +51,7 @@
       "iron": 8,
       "gold": 6
     },
-    "trainTurns": 3,
+    "trainTurns": 2,
     "requires": [
       "barracks"
     ],
@@ -70,7 +70,7 @@
     "hp": 15,
     "attack": 4,
     "range": 1,
-    "move": 2,
+    "move": 3,
     "sight": 3,
     "armor": 2,
     "upkeep": {
@@ -82,7 +82,7 @@
       "iron": 4,
       "gold": 4
     },
-    "trainTurns": 2,
+    "trainTurns": 1,
     "requires": [
       "barracks"
     ],
@@ -101,7 +101,7 @@
     "hp": 10,
     "attack": 4,
     "range": 3,
-    "move": 2,
+    "move": 3,
     "sight": 4,
     "armor": 0,
     "upkeep": {
@@ -113,7 +113,7 @@
       "wood": 14,
       "gold": 5
     },
-    "trainTurns": 3,
+    "trainTurns": 2,
     "requires": [
       "archeryYard"
     ],
@@ -132,7 +132,7 @@
     "hp": 14,
     "attack": 5,
     "range": 1,
-    "move": 4,
+    "move": 5,
     "sight": 4,
     "armor": 1,
     "upkeep": {
@@ -145,7 +145,7 @@
       "iron": 8,
       "gold": 16
     },
-    "trainTurns": 4,
+    "trainTurns": 2,
     "requires": [
       "stable"
     ],
@@ -164,7 +164,7 @@
     "hp": 9,
     "attack": 1,
     "range": 1,
-    "move": 2,
+    "move": 3,
     "sight": 3,
     "armor": 0,
     "upkeep": {
@@ -175,7 +175,7 @@
       "wood": 8,
       "gold": 6
     },
-    "trainTurns": 2,
+    "trainTurns": 1,
     "requires": [
       "city"
     ],
@@ -193,7 +193,7 @@
     "hp": 12,
     "attack": 8,
     "range": 2,
-    "move": 1,
+    "move": 2,
     "sight": 3,
     "armor": 0,
     "upkeep": {
@@ -207,7 +207,7 @@
       "iron": 14,
       "gold": 18
     },
-    "trainTurns": 5,
+    "trainTurns": 3,
     "requires": [
       "workshop"
     ],
@@ -226,7 +226,7 @@
     "hp": 8,
     "attack": 3,
     "range": 1,
-    "move": 2,
+    "move": 3,
     "sight": 3,
     "armor": 0,
     "upkeep": {},
@@ -272,9 +272,9 @@
     "faction": "dead",
     "glyph": "k",
     "hp": 18,
-    "attack": 6,
+    "attack": 7,
     "range": 1,
-    "move": 2,
+    "move": 3,
     "sight": 3,
     "armor": 2,
     "upkeep": {},
@@ -296,7 +296,7 @@
     "faction": "dead",
     "glyph": "V",
     "hp": 42,
-    "attack": 8,
+    "attack": 9,
     "range": 2,
     "move": 1,
     "sight": 5,

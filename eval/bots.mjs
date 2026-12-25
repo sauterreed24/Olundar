@@ -4,6 +4,8 @@
 import { BUILDING_TYPES, TERRAIN, UNIT_TYPES } from '../src/content.js';
 import { makeRng, manhattan, neighbors4 } from '../src/map.js';
 import {
+  armCompany,
+  armsOffer,
   attackBuilding,
   attackOptionsFor,
   attackUnit,
@@ -25,6 +27,8 @@ import {
   startTraining,
   forecastWarArt,
   tileAt,
+  upgradeBuilding,
+  upgradeCostFor,
   useWarArt,
   warArtStatus
 } from '../src/rules.js';
@@ -428,9 +432,21 @@ export function skilledTurn(state, rng, memo) {
     if (affordWithReserve(UNIT_TYPES[t].cost)) trainAt(state, b, t);
   }
 
+  // ---- A higher capital flies more banners; a deeper mine arms more hands.
+  for (const type of ['city', 'mine']) {
+    const hall = state.buildings.find((b) => b.faction === 'olundar' && b.type === type && b.turnsLeft <= 0 && (b.upgraded || 0) < 2);
+    if (hall && affordWithReserve(upgradeCostFor(hall))) upgradeBuilding(state, hall.id);
+  }
+
+  // ---- Arms: once iron and gold outrun the next building, the strongest companies re-arm.
+  for (const unit of [...army].sort((a, b) => (a.arms || 0) - (b.arms || 0) || b.hp - a.hp)) {
+    const offer = armsOffer(state, unit);
+    if (offer?.ok && affordWithReserve(offer.cost)) armCompany(state, unit.id);
+  }
+
   // ---- Army posture.
   const ready = army.filter((u) => u.hp >= 0.6 * (u.maxHp || 1));
-  const offensive = memo.offensive || (ready.length >= 9 && state.turn >= 20) || state.flags.bossSlain;
+  const offensive = memo.offensive || (ready.length >= 7 && state.turn >= 12) || state.flags.bossSlain;
   memo.offensive = offensive && army.length >= 5;
   // Barrows keep opening near home, so the push leaves a small guard behind.
   // When the city is hurt, more companies turn back for it.
@@ -457,7 +473,12 @@ export function skilledTurn(state, rng, memo) {
   const units = mine(state).filter((u) => u.type !== 'engineer').sort((a, b) => rank(a) - rank(b));
   const gather = memo.offensive && objective ? objective : capital;
   const gatherDist = gather ? groundDistances(state, units[0] || capital, gather.x, gather.y) : null;
-  for (const unit of units) {
+  // A company that routs a foe may act again, so it goes to the back of the line.
+  const roster = units.length;
+  for (let i = 0; i < units.length; i += 1) {
+    const unit = units[i];
+    if (i < roster) units.push(unit);
+    else if (!unit.routed) continue;
     if (!state.units.includes(unit) || unit.hasActed) continue;
     const maxHp = unit.maxHp || getUnitDef(unit).hp;
     const wounded = unit.hp < 0.4 * maxHp;

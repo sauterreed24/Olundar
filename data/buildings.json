@@ -13,11 +13,12 @@
       "engineer"
     ],
     "income": {
-      "food": 6,
-      "wood": 2,
-      "gold": 5,
-      "stone": 1,
-      "influence": 1
+      "food": 8,
+      "wood": 4,
+      "gold": 6,
+      "stone": 2,
+      "influence": 1,
+      "iron": 1
     },
     "text": "Seat of Olundar. Produces scouts and engineers, stores population, and projects vision."
   },
@@ -27,7 +28,7 @@
     "glyph": "▦",
     "hp": 18,
     "vision": 1,
-    "buildTurns": 2,
+    "buildTurns": 1,
     "cost": {
       "wood": 10,
       "gold": 2
@@ -47,7 +48,7 @@
     "glyph": "♜",
     "hp": 18,
     "vision": 1,
-    "buildTurns": 2,
+    "buildTurns": 1,
     "cost": {
       "wood": 4,
       "gold": 2
@@ -67,7 +68,7 @@
     "glyph": "◆",
     "hp": 20,
     "vision": 1,
-    "buildTurns": 3,
+    "buildTurns": 2,
     "cost": {
       "wood": 12,
       "gold": 6
@@ -77,8 +78,8 @@
     ],
     "trains": [],
     "income": {
-      "iron": 6,
-      "gold": 2
+      "iron": 9,
+      "gold": 4
     },
     "text": "Produces iron and coin from hills or ruins. Fuels legionaries and siege."
   },
@@ -88,7 +89,7 @@
     "glyph": "▣",
     "hp": 32,
     "vision": 2,
-    "buildTurns": 3,
+    "buildTurns": 2,
     "cost": {
       "wood": 24,
       "iron": 6,
@@ -110,7 +111,7 @@
     "glyph": "∴",
     "hp": 26,
     "vision": 2,
-    "buildTurns": 3,
+    "buildTurns": 2,
     "cost": {
       "wood": 28,
       "gold": 8
@@ -130,7 +131,7 @@
     "glyph": "♞",
     "hp": 28,
     "vision": 2,
-    "buildTurns": 4,
+    "buildTurns": 2,
     "cost": {
       "wood": 30,
       "food": 10,
@@ -151,7 +152,7 @@
     "glyph": "⚙",
     "hp": 30,
     "vision": 2,
-    "buildTurns": 4,
+    "buildTurns": 2,
     "cost": {
       "wood": 36,
       "iron": 14,
@@ -172,7 +173,7 @@
     "glyph": "◬",
     "hp": 24,
     "vision": 6,
-    "buildTurns": 2,
+    "buildTurns": 1,
     "cost": {
       "wood": 18,
       "stone": 4,
@@ -191,7 +192,7 @@
     "glyph": "▓",
     "hp": 36,
     "vision": 1,
-    "buildTurns": 2,
+    "buildTurns": 1,
     "cost": {
       "stone": 12,
       "wood": 4
@@ -229,7 +230,7 @@
     "glyph": "☉",
     "hp": 26,
     "vision": 2,
-    "buildTurns": 3,
+    "buildTurns": 2,
     "cost": {
       "stone": 12,
       "gold": 14,
@@ -251,7 +252,7 @@
     "glyph": "R",
     "hp": 22,
     "vision": 2,
-    "buildTurns": 2,
+    "buildTurns": 1,
     "cost": {
       "wood": 16,
       "food": 8,
@@ -274,7 +275,7 @@
     "glyph": "◇",
     "hp": 34,
     "vision": 4,
-    "buildTurns": 3,
+    "buildTurns": 2,
     "cost": {
       "wood": 22,
       "stone": 6,
@@ -296,7 +297,7 @@
     "id": "portal",
     "name": "Bone Portal",
     "glyph": "◎",
-    "hp": 90,
+    "hp": 54,
     "vision": 6,
     "buildTurns": 0,
     "cost": {},
@@ -315,7 +316,7 @@
     "id": "bonePit",
     "name": "Bone Pit",
     "glyph": "☉",
-    "hp": 26,
+    "hp": 20,
     "vision": 3,
     "buildTurns": 0,
     "cost": {},
@@ -332,7 +333,7 @@
     "id": "graveForge",
     "name": "Grave Forge",
     "glyph": "♨",
-    "hp": 34,
+    "hp": 26,
     "vision": 3,
     "buildTurns": 0,
     "cost": {},
@@ -350,7 +351,7 @@
     "id": "necropolis",
     "name": "Necropolis",
     "glyph": "▥",
-    "hp": 48,
+    "hp": 34,
     "vision": 4,
     "buildTurns": 0,
     "cost": {},

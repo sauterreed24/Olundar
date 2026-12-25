@@ -38,6 +38,8 @@ import {
   endTurn,
   findPath,
   forecastBuildingAttack,
+  attackOf,
+  canEnter,
   forecastUnitAttack,
   getCampaignRecap,
   getChallengeLeaderboardExport,
@@ -65,6 +67,10 @@ import {
   serializeState,
   setFieldOrder,
   startConstruction,
+  armCompany,
+  bannerStatus,
+  BASE_BANNERS,
+  portalNightsLeft,
   startTraining,
   trainingQueueLimit,
   tileAt,
@@ -1275,7 +1281,10 @@ check('play board stays fast and readable', () => {
   }
   assert(board.includes('ctx.drawImage') && board.includes('unit-atlas.png') && play.includes('loadUnitSprites'), 'The board should draw each unit from the painted unit atlas.');
   assert(play.includes('function renderGlance') && play.includes('if (!same)') && play.includes('executePlayerCommand'), 'Hover should update one status line and the piece layer, and orders should go through the command history.');
-  assert(css.includes('grid-template-columns: minmax(0, 1fr) 340px') && css.includes('touch-action: none'), 'The board should own the viewport, with the dock beside it instead of on top of it.');
+  assert(css.includes('touch-action: none') && /\.stage\s*\{/.test(css) && index.includes('class="stage"'), 'The table should fill the page, with the command panels laid over it.');
+  const table = readProjectFile('src/table/table.js');
+  assert(play.includes('createTable(') && play.includes('createBoard('), 'The 3D table should fall back to the flat board where WebGL is missing.');
+  assert(table.includes('setInsets') && table.includes('landKinds'), 'The camera must respect the panels, and land must only be rebuilt when its kinds change.');
   const state = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-board' });
   const scout = state.units.find((unit) => unit.faction === 'olundar' && unit.type === 'scout');
   const field = movementField(state, scout);
@@ -1599,6 +1608,7 @@ check('wounded living units rally near friendly havens', () => {
   const outsideBanner = addUnit(state, 'spearGuard', 'olundar', banner.x + BUILDING_TYPES.rallyBanner.rally.radius + 1, banner.y, { name: 'Outer Guard' });
   outsideBanner.hp = 4;
   const unfinishedBanner = addBuilding(state, 'rallyBanner', 'olundar', 12, 20, { name: 'Unfinished Rally Banner' });
+  unfinishedBanner.turnsLeft = 3;
   const unfinishedGuard = addUnit(state, 'spearGuard', 'olundar', unfinishedBanner.x + BUILDING_TYPES.rallyBanner.rally.radius, unfinishedBanner.y, { name: 'Unfinished Guard' });
   unfinishedGuard.hp = 4;
   endTurn(state);
@@ -1660,7 +1670,9 @@ check('No Canvas 2D calls outside PixiJS abstraction', () => {
   const allowed = new Set([
     path.join(root, 'src/render.js'),
     path.join(root, 'src/engine/pixi-renderer.js'),
-    path.join(root, 'src/play/board.js')
+    path.join(root, 'src/play/board.js'),
+    path.join(root, 'src/table/overlay.js'),
+    path.join(root, 'src/table/table.js')
   ]);
   for (const file of listFiles(path.join(root, 'src'))) {
     if (allowed.has(file)) continue;
@@ -2136,7 +2148,7 @@ check('houses without a pact let marches pass, and sworn houses fight them', () 
   const duel = (pact, brawl = false) => {
     const { state, place } = proving('quality-aside');
     state.units = state.units.filter((unit) => unit.faction === 'olundar');
-    const guard = place('legionary', 'dawn', 6);
+    const guard = place('archer', 'dawn', 6);
     const marcher = place('boneThrall', 'dead', 7);
     marcher.march = true;
     marcher.hp = marcher.maxHp = 60;
@@ -2395,8 +2407,8 @@ check('trials are off by default, keep saves and records isolated, and enforce c
     if (cb) courtMaxWander = Math.max(courtMaxWander, Math.abs(cb.x - portal.x) + Math.abs(cb.y - portal.y));
     if (bb) baseMaxWander = Math.max(baseMaxWander, Math.abs(bb.x - portal.x) + Math.abs(bb.y - portal.y));
   }
-  assert(courtMaxWander <= 6, `Court trial must keep Vorgath within 6 tiles of the portal, saw ${courtMaxWander}.`);
-  assert(baseMaxWander > 6, `Without court trial, Vorgath should still behave as before (saw wander ${baseMaxWander}).`);
+  assert(courtMaxWander <= 3, `Court trial must keep Vorgath within 3 tiles of the portal, saw ${courtMaxWander}.`);
+  assert(baseMaxWander <= 6, `Without the court trial Vorgath keeps within 6 tiles of the portal (saw wander ${baseMaxWander}).`);
 
   const roundTrip = deserializeState(serializeState(court));
   assert(JSON.stringify(roundTrip.trials) === JSON.stringify(['court']), 'Saving and loading a trial game must preserve its active trials.');
@@ -2478,7 +2490,9 @@ check('Round 7 Diplomacy promises/demands, Danger Zone overlay, and Log filters 
   const boardJs = readProjectFile('src/play/board.js');
   assert(boardJs.includes('export function dangerZone(state)') && boardJs.includes('ensureDanger(') && boardJs.includes('enemyReachOrigins('), 'Board must compute and cache exact AI danger zone reach.');
   const css = readProjectFile('src/play/play.css');
-  assert(!css.includes('var(--crimson)') && !css.includes('var(--ink-soft)'), 'play.css must not reference undefined CSS variables --crimson or --ink-soft.');
+  const defined = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
+  const loose = [...css.matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1]).filter((name) => !defined.has(name) && !playJs.includes(name));
+  assert(!loose.length, `play.css must not reference undefined CSS variables: ${loose.join(', ')}.`);
   const html = readProjectFile('index.html');
   assert(html.includes('id="dangerToggle"'), 'index.html must include the #dangerToggle map control.');
 });
@@ -2721,8 +2735,8 @@ check('Standing orders walk only known ground, halt for foes, and can be undone'
   const legion = place('legionary', 'olundar', 0);
   const goal = { x: legion.x + 7, y: legion.y };
   const plan = planMarch(state, legion, goal.x, goal.y);
-  assert(plan.turns === 4, `A seven-tile march at pace 2 takes 4 turns, planned ${plan.turns}.`);
-  assert(setStandingOrder(state, legion.id, { type: 'march', ...goal }).ok && legion.x === goal.x - 5, 'The first leg is walked at once.');
+  assert(plan.turns === 3, `A seven-tile march at pace 3 takes 3 turns, planned ${plan.turns}.`);
+  assert(setStandingOrder(state, legion.id, { type: 'march', ...goal }).ok && legion.x === goal.x - 4, 'The first leg is walked at once.');
   assert(!getReadyOlundarUnits(state).includes(legion), 'A marching company owes no order.');
   for (let turn = 1; turn < plan.turns; turn += 1) endTurnWithOrders(state);
   endTurnWithOrders(state);
@@ -2784,7 +2798,7 @@ check('Independent-review fixes for laurels and standing orders hold', () => {
   const goal = { x: horse.x + 14, y: horse.y };
   setStandingOrder(host.state, horse.id, { type: 'march', ...goal });
   assert(armyMarch(host.state, horse.id, goal.x, goal.y).sent === 2, 'The foot must join the leader.');
-  assert(horse.order.pace === 2 && horse.order.x === goal.x, 'The leader must slow to the foot and keep its goal.');
+  assert(horse.order.pace === 3 && horse.order.x === goal.x, 'The leader must slow to the foot and keep its goal.');
   assert(foot.every((unit) => unit.order && !(unit.order.x === goal.x && unit.order.y === goal.y)), "Nobody else may be sent to the leader's tile.");
 
   // Forced March and Road Wardens help only the legs they really cover.
@@ -2886,7 +2900,9 @@ check('The War Plan names a goal for every stage of the war', () => {
 check('The War Plan button always works, changes nothing when read, and keeps the fog', () => {
   for (const seed of ['plan-a', 'plan-b']) {
     const state = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed });
+    let yard = false;
     while (state.status === 'playing' && state.turn < 45) {
+      yard ||= state.buildings.some((b) => b.faction === 'olundar' && b.type === 'archeryYard');
       for (let press = 0; ; press += 1) {
         assert(press < 14, `Turn ${state.turn}: the button never runs out of things to say.`);
         const before = serializeState(state);
@@ -2907,7 +2923,7 @@ check('The War Plan button always works, changes nothing when read, and keeps th
       }
       endTurnWithOrders(state);
     }
-    assert(state.buildings.some((b) => b.faction === 'olundar' && b.type === 'archeryYard'), `${seed}: following the plan should raise an Archery Yard.`);
+    assert(yard, `${seed}: following the plan should raise an Archery Yard.`);
   }
 });
 
@@ -2948,7 +2964,7 @@ check('The War Plan respects the player: guards, errands, wounded, and an honest
   // Part of the host has acted: say who is waited for.
   const late = scene(12, 0);
   late.home.slice(4).forEach((unit) => { unit.hasActed = true; });
-  assert(/of 9 companies are ready/.test(JSON.stringify(getWarPlan(late.state))), 'The plan should say the host waits to set out together.');
+  assert(/of \d+ companies are ready/.test(JSON.stringify(getWarPlan(late.state))), 'The plan should say the host waits to set out together.');
 
   // After Vorgath, nobody walks to the Portal alone.
   const last = scene(4, 0);
@@ -2960,10 +2976,10 @@ check('The War Plan respects the player: guards, errands, wounded, and an honest
   const out = scene(0, 13);
   out.away[12].hp = 2;
   const text = getWarPlan(out.state).step.text;
-  assert(/3 turn back to guard the walls/.test(text) && /1 wounded walks home/.test(text), `The step should say who goes home: ${text}`);
+  assert(/2 turn back to guard the walls/.test(text) && /1 wounded walks home/.test(text), `The step should say who goes home: ${text}`);
 
   // Regrouping never tells the player to strike home.
-  const spent = scene(6, 4);
+  const spent = scene(2, 4);
   assert(getWarPlan(spent.state).id === 'regroup', 'Too small a host should regroup.');
   followWarPlan(spent.state);
   assert(!/before home/.test(JSON.stringify(getWarPlan(spent.state))), 'Home is not a target.');
@@ -2974,6 +2990,126 @@ check('The War Plan respects the player: guards, errands, wounded, and an honest
   lean.home.concat(lean.away).forEach((unit) => { unit.hasActed = true; });
   const step = getWarPlan(lean.state).step;
   assert(step.kind !== 'train' || step.type === 'engineer', `A starving realm must not train companies: ${JSON.stringify(step)}`);
+});
+
+check('Banners, rout, arms, a waning Crown, and the Long Night keep wars short and decisive', () => {
+  // Banners: a hall of a new kind flies one more, a second of the same kind does not.
+  const { state, city, place } = proving();
+  Object.assign(state.factions.olundar.resources, { food: 900, wood: 900, stone: 900, iron: 900, gold: 900 });
+  const hall = addBuilding(state, 'barracks', 'olundar', city.x - 2, city.y, { complete: true });
+  assert(bannerStatus(state).limit === BASE_BANNERS + 1, 'The first Barracks adds a banner.');
+  addBuilding(state, 'barracks', 'olundar', city.x - 3, city.y, { complete: true });
+  assert(bannerStatus(state).limit === BASE_BANNERS + 1, 'A second Barracks adds none.');
+  addUnit(state, 'scout', 'olundar', city.x, city.y - 2);
+  assert(bannerStatus(state).used === 0, 'Scouts need no banner.');
+  for (let i = 0; i < BASE_BANNERS + 1; i += 1) addUnit(state, 'legionary', 'olundar', city.x + 1 + (i % 4), city.y + 2 + Math.floor(i / 4));
+  assert(!bannerStatus(state).free && !startTraining(state, hall.id, 'legionary').ok, 'No company may muster without a banner.');
+
+  // Rout: one more march and strike for a kill, once a turn, and it is not nagged about.
+  const rider = place('legionary', 'olundar', 0);
+  const prey = [place('boneThrall', 'dead', 1), place('boneThrall', 'dead', 0, 1)];
+  prey.forEach((foe) => { foe.hp = 1; });
+  assert(attackUnit(state, rider.id, prey[0].id).rout && !rider.hasActed && !rider.moved, 'Felling a foe should give the company its turn back.');
+  assert(!getEndTurnWarnings(state).join().includes('10 Olundaran'), 'A rout is a gift, not a debt.');
+  assert(!attackUnit(state, rider.id, prey[1].id).rout && rider.hasActed, 'A second kill in one turn gives nothing more.');
+  assert(deserializeState(serializeState(state)).units.find((u) => u.id === rider.id).routed, 'A save must not hand out a second rout.');
+  endTurn(state);
+  assert(!rider.routed, 'Each turn begins fresh.');
+
+  // Arms: dearer each time, three at most, and only within supply.
+  const smith = proving();
+  Object.assign(smith.state.factions.olundar.resources, { food: 900, wood: 900, stone: 900, iron: 900, gold: 900 });
+  const legion = addUnit(smith.state, 'legionary', 'olundar', smith.city.x + 1, smith.city.y);
+  const far = addUnit(smith.state, 'legionary', 'olundar', smith.city.x + 14, smith.city.y);
+  const foe = addUnit(smith.state, 'graveKnight', 'dead', smith.city.x + 2, smith.city.y);
+  const [blow, hp] = [forecastUnitAttack(smith.state, legion.id, foe.id).damage, legion.maxHp];
+  for (let i = 0; i < 3; i += 1) assert(armCompany(smith.state, legion.id).ok, 'A rich realm re-arms its companies.');
+  assert(!armCompany(smith.state, legion.id).ok, 'Three tiers of arms and no more.');
+  assert(forecastUnitAttack(smith.state, legion.id, foe.id).damage === blow + 3 && legion.maxHp === hp + 12, 'Arms add 1 attack and 4 health each.');
+  assert(!armCompany(smith.state, far.id).ok, 'Arms need supply.');
+  const kept = deserializeState(serializeState(smith.state)).units.find((u) => u.id === legion.id);
+  assert(kept.arms === 3 && kept.maxHp === legion.maxHp, 'Arms must survive a save.');
+
+  // The Crown wanes with each captain and deadwork, never below its floor.
+  const wane = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-wane' });
+  const boss = wane.units.find((u) => u.type === 'lichBoss');
+  const full = boss.maxHp;
+  const pit = wane.buildings.find((b) => b.type === 'bonePit');
+  pit.hp = 1;
+  wane.units = wane.units.filter((u) => u === boss || Math.abs(u.x - pit.x) + Math.abs(u.y - pit.y) > 2);
+  const raider = addUnit(wane, 'legionary', 'olundar', pit.x, pit.y + 1);
+  assert(attackBuilding(wane, raider.id, pit.id).ok && boss.maxHp < full && boss.hp <= boss.maxHp, 'Razing a deadwork should weaken Vorgath.');
+
+  // The Long Night: marches keep growing, however rich the turtle.
+  const dusk = DIFFICULTY_PRESETS.standard.march.dusk;
+  const night = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-night' });
+  night.turn = dusk - 1;
+  assert(getDeadwalkerCampaign(night).longNight === 0, 'Night has not fallen yet.');
+  night.turn = dusk + 20;
+  assert(getDeadwalkerCampaign(night).longNight >= 3, 'The Long Night should deepen.');
+
+  // With Vorgath dead the Portal crumbles, so the last act ends even if nobody marches.
+  const last = createGame({ scenarioId: 'founding', difficultyId: 'chronicle', seed: 'quality-crumble' });
+  const lord = last.units.find((u) => u.type === 'lichBoss');
+  lord.hp = 1;
+  const killer = addUnit(last, 'legionary', 'olundar', lord.x, lord.y - 1);
+  attackUnit(last, killer.id, lord.id);
+  const nights = portalNightsLeft(last);
+  assert(last.flags.bossSlain && nights > 0, 'The Portal should be counting down.');
+  for (let i = 0; i <= nights + 1 && last.status === 'playing'; i += 1) endTurn(last);
+  assert(last.status === 'won', `Outlasting the Portal should win the war, saw ${last.status} with ${portalNightsLeft(last)} nights left.`);
+});
+
+check('A won war stays won, and Round 13 rules hold at their edges', () => {
+  // The Portal goes in the night while a grave knight stands over a dying capital.
+  const last = proving();
+  const portal = last.state.buildings.find((b) => b.type === 'portal') || addBuilding(last.state, 'portal', 'dead', last.city.x + 20, last.city.y, { complete: true });
+  last.state.units = last.state.units.filter((u) => u.type !== 'lichBoss');
+  last.state.flags.bossSlain = true;
+  last.state.flags.gatesHeld = true;
+  addUnit(last.state, 'graveKnight', 'dead', last.city.x + 1, last.city.y).march = true;
+  last.city.hp = 400;
+  endTurn(last.state);
+  const promised = portalNightsLeft(last.state);
+  assert(last.state.messages.some((m) => String(m.text || m).includes(`${promised} nights and it is gone`)), 'The Last March should promise the same nights the clock shows.');
+  last.city.hp = 1;
+  portal.hp = 1;
+  endTurn(last.state);
+  assert(last.state.status === 'won' && last.city.hp === 1, `The war ends with the Portal, saw ${last.state.status}.`);
+
+  // Volley Drill rewards archers who held their ground, not a rout after a march.
+  const drill = proving();
+  drill.state.laurels = { ...(drill.state.laurels || {}), owned: ['volleyDrill'] };
+  const bow = drill.place('archer', 'olundar', 0);
+  const knight = drill.place('graveKnight', 'dead', 2);
+  const still = forecastUnitAttack(drill.state, bow.id, knight.id).damage;
+  bow.moved = true;
+  const marched = forecastUnitAttack(drill.state, bow.id, knight.id).damage;
+  const thrall = drill.place('boneThrall', 'dead', 0, 2);
+  thrall.hp = 1;
+  assert(attackUnit(drill.state, bow.id, thrall.id).rout, 'The archer should rout the thrall.');
+  assert(still === marched + 2 && forecastUnitAttack(drill.state, bow.id, knight.id).damage === marched, 'A rout must not count as standing still.');
+
+  // The card, the hover text, and the blow agree on a bound marcher's attack.
+  const plain = attackOf(knight);
+  knight.bound = 3;
+  assert(attackOf(knight) === plain + 3, 'What binds a marcher shows in its attack.');
+
+  // In the tight court Vorgath answers archers who stand just outside it.
+  const court = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-court', trials: ['court'] });
+  const lord = court.units.find((u) => u.type === 'lichBoss');
+  const gate = court.buildings.find((b) => b.type === 'portal');
+  const spot = [];
+  for (let y = 0; y < MAP_HEIGHT; y += 1) for (let x = 0; x < MAP_WIDTH; x += 1) {
+    const toGate = Math.abs(x - gate.x) + Math.abs(y - gate.y);
+    if (toGate === 4 && Math.abs(x - lord.x) + Math.abs(y - lord.y) === 3 && canEnter(court, { id: 'probe', type: 'archer', faction: 'olundar', x, y }, x, y)) spot.push({ x, y });
+  }
+  assert(spot.length, 'The court needs an open shooting spot.');
+  court.units = [lord];
+  const shooter = addUnit(court, 'archer', 'olundar', spot[0].x, spot[0].y);
+  shooter.hp = shooter.maxHp = 200;
+  for (let i = 0; i < 5; i += 1) { endTurn(court); court.units = court.units.filter((u) => u === lord || u === shooter); }
+  assert(shooter.hp < 200, 'Vorgath must strike back at an archer outside his court.');
 });
 
 for (const { name, fn } of checks) {

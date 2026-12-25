@@ -8,6 +8,10 @@ import { BUILDING_TYPES, DIFFICULTY_PRESETS, TERRAIN, UNIT_TYPES } from './conte
 import { manhattan, neighbors4 } from './map.js';
 import { armyMarch, exploreGoal, knownGround, marchStride, planMarch, setStandingOrder, visibleFoes, wouldHalt } from './orders.js';
 import {
+  armCompany,
+  armsOf,
+  armsOffer,
+  bannerStatus,
   canAfford,
   canBuildOn,
   factionBooks,
@@ -18,10 +22,12 @@ import {
   isVisible,
   startConstruction,
   startTraining,
-  tileAt
+  tileAt,
+  upgradeBuilding,
+  upgradeCostFor
 } from './rules.js';
 
-export const HOME_GUARD = 3;
+export const HOME_GUARD = 2;
 const FIT = 0.6; // a company under this share of its health is not counted
 const HOME_REACH = 7;
 const STRIKE_REACH = 4;
@@ -30,8 +36,8 @@ const HUNGER = 8; // turns of food left at which farms come before companies
 const MIN_HOST = 5; // a host on the road with fewer fit companies should turn back
 
 const BUILD_ORDER = [
-  ['lumberCamp', 1], ['farm', 2], ['lumberCamp', 2], ['archeryYard', 1], ['mine', 1], ['farm', 3], ['barracks', 1], ['watchtower', 2], ['workshop', 1],
-  ['shrine', 1], ['farm', 4], ['barracks', 2], ['archeryYard', 2], ['mine', 2], ['lumberCamp', 3], ['farm', 5], ['barracks', 3], ['archeryYard', 3]
+  ['lumberCamp', 1], ['farm', 2], ['archeryYard', 1], ['mine', 1], ['lumberCamp', 2], ['barracks', 1], ['mine', 2], ['workshop', 1], ['farm', 3],
+  ['stable', 1], ['mine', 3], ['watchtower', 2], ['shrine', 1], ['outpost', 1], ['farm', 4], ['mine', 4]
 ];
 const REALM = [['farm', 2], ['archeryYard', 1], ['mine', 1]];
 const WORK_NAMES = { bonePit: 'the Bone Pit', graveForge: 'the Grave Forge', necropolis: 'the Necropolis', portal: 'the Bone Portal' };
@@ -276,6 +282,14 @@ function homeStep(state, capital, fighters) {
       return { kind: 'train', label: `Train ${UNIT_TYPES[type].name}`, text: hall.queue?.length ? `${hall.name} can take one more.` : `${hall.name} stands idle.`, building: hall.id, type, x: hall.x, y: hall.y };
     }
   }
+  // A higher capital flies another banner, and a deeper mine arms more hands.
+  if (!hungry) for (const type of ['city', 'mine']) {
+    const hall = state.buildings.find((b) => ours(b) && b.type === type && b.turnsLeft <= 0 && (b.upgraded || 0) < 2);
+    if (hall && spare(upgradeCostFor(hall))) return { kind: 'upgrade', label: `Raise ${hall.name}`, text: type === 'city' ? 'A higher tier of the capital flies one more war banner.' : 'A deeper mine yields more iron each turn.', building: hall.id, x: hall.x, y: hall.y, cost: upgradeCostFor(hall) };
+  }
+  // With the banners full and the halls busy, wood, iron and gold go into the companies' hands.
+  const steel = fighters.filter((unit) => armsOffer(state, unit)?.ok && spare(armsOffer(state, unit).cost)).sort((a, b) => armsOf(a) - armsOf(b) || b.hp - a.hp)[0];
+  if (steel) return { kind: 'arm', label: `Re-arm ${steel.name}`, text: 'Stores stand idle. Better arms last this company the whole war.', unit: steel.id, x: steel.x, y: steel.y, cost: armsOffer(state, steel).cost };
   if (hungry) return { kind: 'wait', text: `${larder < 1 ? 'The granary is empty' : `Food runs out in ${larder} turn${larder === 1 ? '' : 's'}`}. Raise farms before you train more companies.` };
   const short = Object.entries(cost).filter(([key, amount]) => (resources[key] || 0) < amount).map(([key, amount]) => `${Math.ceil(amount - (resources[key] || 0))} ${key}`);
   if (short.length) return { kind: 'wait', text: `Saving for ${aWork(saving.type)}: ${short.join(' and ')} short.` };
@@ -309,7 +323,7 @@ function trainingWants(state, fighters, engineers, lost) {
   if (fighters.length >= 6 && total('onager') < 2 + Math.floor(ranks / 10)) wants.push('onager');
   // Twice the host is plenty until the granaries are full. More only starve and jam the road.
   const plenty = state.factions.olundar.resources.food >= 300 ? 3 : 2;
-  if (ranks >= hostGoal(state) * plenty) return wants;
+  if (ranks >= hostGoal(state) * plenty || !bannerStatus(state).free) return wants.filter((type) => ['engineer', 'scout'].includes(type));
   const foot = total('legionary') <= total('spearGuard') + 1 ? ['legionary', 'spearGuard'] : ['spearGuard', 'legionary'];
   if (total('archer') < ranks * 0.35) return [...wants, 'archer', ...foot];
   return [...wants, ...foot, ...(total('archer') < ranks * 0.5 ? ['archer'] : [])];
@@ -326,13 +340,6 @@ function* wantedWorks(state, capital, engineers, hungry) {
   if (hungry) {
     const field = homeSite(state, capital, engineers, 'farm');
     if (field && !served(field)) yield { type: 'farm', ...field };
-  }
-  // Stores that pile up win nothing. Turn them into halls that raise companies side by side.
-  const stores = state.factions.olundar.resources;
-  if (stores.food >= 160 && stores.wood >= 90 && count(state, 'mine')) {
-    const hall = ['barracks', 'archeryYard'].sort((a, b) => count(state, a) - count(state, b))[0];
-    const site = count(state, hall) < 4 ? homeSite(state, capital, engineers, hall) : null;
-    if (site && !served(site)) yield { type: hall, ...site };
   }
   for (const [type, n] of BUILD_ORDER) {
     if (count(state, type) >= n) continue;
@@ -389,6 +396,8 @@ export function followWarPlan(state) {
   if (step.kind === 'build') return startConstruction(state, step.unit, step.type, step.x, step.y);
   if (step.kind === 'walk') return setStandingOrder(state, step.unit, { type: 'march', x: step.toX, y: step.toY });
   if (step.kind === 'explore') return setStandingOrder(state, step.unit, { type: 'explore' });
+  if (step.kind === 'upgrade') return upgradeBuilding(state, step.building);
+  if (step.kind === 'arm') return armCompany(state, step.unit);
   if (step.kind === 'train') return startTraining(state, step.building, step.type);
   if (step.kind === 'march') {
     // The host goes first: if it cannot, nothing else may have changed.

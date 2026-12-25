@@ -1,4 +1,5 @@
-const CACHE_NAME = 'olundar-pwa-v187';
+const CACHE_NAME = 'olundar-pwa-v188';
+// The painted atlases (about 5 MB) serve only the flat board, so they load when it is asked for.
 const APP_SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -6,18 +7,6 @@ const APP_SHELL_ASSETS = [
   "./assets/icons/olundar-icon.svg",
   "./assets/sprites/olundar-sprite-sheet.svg",
   "./assets/sprites/unit-atlas.svg",
-  "./assets/sprites/unit-atlas.png",
-  "./assets/sprites/building-atlas.png",
-  "./assets/sprites/prop-tree.png",
-  "./assets/sprites/prop-peak.png",
-  "./assets/sprites/terrain/plains.png",
-  "./assets/sprites/terrain/forest.png",
-  "./assets/sprites/terrain/hills.png",
-  "./assets/sprites/terrain/mountains.png",
-  "./assets/sprites/terrain/river.png",
-  "./assets/sprites/terrain/marsh.png",
-  "./assets/sprites/terrain/ruins.png",
-  "./assets/sprites/terrain/blight.png",
   "./data/meta.json",
   "./data/difficulty.json",
   "./data/scenarios.json",
@@ -63,6 +52,19 @@ const APP_SHELL_ASSETS = [
   "./src/play/board.js",
   "./src/play/panels.js",
   "./src/play/play.css",
+  "./src/table/table.js",
+  "./src/table/kit.js",
+  "./src/table/ground.js",
+  "./src/table/scenery.js",
+  "./src/table/buildings.js",
+  "./src/table/figures.js",
+  "./src/table/overlay.js",
+  "./src/table/portraits.js",
+  "./vendor/three.min.js",
+  "./vendor/fonts/marcellus.woff2",
+  "./vendor/fonts/alegreya-sans-400.woff2",
+  "./vendor/fonts/alegreya-sans-500.woff2",
+  "./vendor/fonts/alegreya-sans-700.woff2",
   "./node_modules/pixi.js/dist/pixi.min.mjs"
 ];
 
