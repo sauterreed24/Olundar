@@ -2146,7 +2146,7 @@ check('houses without a pact let marches pass, and sworn houses fight them', () 
   const duel = (pact, brawl = false) => {
     const { state, place } = proving('quality-aside');
     state.units = state.units.filter((unit) => unit.faction === 'olundar');
-    const guard = place('cavalry', 'dawn', 6);
+    const guard = place('archer', 'dawn', 6);
     const marcher = place('boneThrall', 'dead', 7);
     marcher.march = true;
     marcher.hp = marcher.maxHp = 60;
