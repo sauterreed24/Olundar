@@ -1,5 +1,6 @@
 import { BUILDING_TYPES, DIFFICULTY_PRESETS, FACTIONS, MAP_HEIGHT, MAP_WIDTH, RESOURCE_NAMES, SCENARIOS, SUN_EDICTS, UNIT_TYPES } from '../content.js';
 import {
+  armCommand,
   armyMarchCommand,
   attackCommand,
   buildCommand,
@@ -47,6 +48,12 @@ import {
   olundarCompany,
   companySeat,
   comingCompanySeats,
+  ARMS_HP,
+  ARMS_TIERS,
+  armsOf,
+  armsOffer,
+  BASE_BANNERS,
+  bannerStatus,
   nextReadyOlundarUnit,
   COFFER_ORDERS,
   canIssueSunEdict,
@@ -78,6 +85,8 @@ import { ownedLaurels, pendingLaurel } from '../laurels.js';
 import { describeOrder, endTurnWithOrders, movementField, planMarch } from '../orders.js';
 import { captainNote, coachCard, coachStep, escapeHtml, laurelBanner, laurelCard, laurelDraftHtml, planCard, titleHtml } from './panels.js';
 import { getWarPlan } from '../plan.js';
+import { createTable, tableAvailable } from '../table/table.js';
+import { portrait } from '../table/portraits.js';
 import { fallCause, formatRecordSummary, noteCampaignEnd, parseRecords, recordsFor, recordsStorageKey, victoryCause } from '../records.js';
 import { TRIALS, TRIAL_AUTOSAVE_KEY, TRIAL_SAVE_SLOTS_KEY, activeTrials, isTrialGame, parseTrialIds, trialLabel, trialsFromSearch } from '../trials.js';
 import { createSaveSlot, defaultSaveSlotName, parseSaveSlots, removeSaveSlot, serializeSaveSlots, upsertSaveSlot } from '../saveSlots.js';
@@ -104,10 +113,14 @@ const RESOURCE_ICONS = {
 
 const canvas = document.querySelector('#board');
 const dock = document.querySelector('#dock');
+const musterEl = document.querySelector('#muster');
+const clockEl = document.querySelector('#clock');
 const resourcesEl = document.querySelector('#resources');
 const turnEl = document.querySelector('#turnLabel');
 const modal = document.querySelector('#modal');
-const board = createBoard(canvas);
+const flat = new URLSearchParams(window.location.search).get('board') === 'flat';
+const board = !flat && tableAvailable() ? createTable(canvas) : createBoard(canvas);
+if (board.pointOfTile) window.olundarTable = { pointOfTile: board.pointOfTile, quality: board.quality };
 
 const initialTrials = typeof window !== 'undefined' ? trialsFromSearch(window.location.search) : [];
 let state = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'Olundar-Founding', trials: initialTrials });
@@ -137,7 +150,8 @@ initAudioPreference();
 initAudioMixer();
 registerPwa();
 boot();
-loadUnitSprites().then((ready) => {
+// The painted sprites are only fetched where the flat board needs them.
+if (!board.pointOfTile) loadUnitSprites().then((ready) => {
   if (ready) paint();
 });
 
@@ -225,6 +239,8 @@ function boot() {
   }, { passive: false });
   window.addEventListener('keydown', onKey);
   dock.addEventListener('click', onDockClick);
+  musterEl.addEventListener('click', onDockClick);
+  window.addEventListener('resize', fitTable);
   resourcesEl.addEventListener('click', (event) => {
     const chip = event.target.closest('.res');
     const id = chip?.dataset.store;
@@ -232,8 +248,10 @@ function boot() {
   });
   modal.addEventListener('click', onModalClick);
   board.watch(() => paint());
+  document.body.classList.toggle('flat', !board.pointOfTile);
   renderChrome();
   paint();
+  fitTable();
   watchModal();
   if (!initialTrials.length) openTitle();
 }
@@ -300,7 +318,16 @@ function renderChrome() {
   document.querySelector('#audioTop').textContent = audioIsEnabled() ? 'Audio on' : 'Audio';
   const undoTop = document.querySelector('#undoTop');
   if (undoTop) undoTop.disabled = !getCommandHistory().canUndo();
-  document.querySelector('#endTurn').textContent = endArmed ? 'End turn now' : 'End turn';
+  const idle = state.status === 'playing' ? olundarCompany(state).filter((unit) => !unit.hasActed && !unit.order).length : 0;
+  const clock = warClock(state);
+  clockEl.textContent = state.status === 'playing' ? `${clock.title}. ${clock.detail}` : '';
+  clockEl.title = clockEl.textContent;
+  const endButton = document.querySelector('#endTurn');
+  endButton.textContent = endArmed ? 'End turn now' : 'End turn';
+  endButton.classList.toggle('waiting', idle > 0 && !endArmed);
+  const nextButton = document.querySelector('#nextUnit');
+  nextButton.disabled = !idle;
+  nextButton.textContent = idle ? `Next unit (${idle})` : 'All ordered';
   document.querySelector('#endTurn').title = endArmed ? owingPhrase() : '';
   noteEnding();
   syncSoundscape();
@@ -346,9 +373,19 @@ function resumeBanner() {
   `;
 }
 
+function renderMuster() {
+  const kept = musterEl.querySelector('.company')?.scrollLeft || 0;
+  musterEl.innerHTML = state.status === 'playing' ? companyRoster() : '';
+  const row = musterEl.querySelector('.company');
+  if (!row) return;
+  row.scrollLeft = kept;
+  const current = row.querySelector('.current');
+  if (current && (current.offsetLeft < row.scrollLeft || current.offsetLeft + current.offsetWidth > row.scrollLeft + row.clientWidth)) row.scrollLeft = current.offsetLeft - row.clientWidth / 2;
+}
+
 function renderDock() {
-  const glanceText = orderGlance();
-  const clock = warClock(state);
+  renderMuster();
+  renderGlance();
   const trialText = trialLabel(state);
   const onField = tab === 'field';
   const coach = onField && !coachHidden && !resumePrompt ? coachStep(state) : null;
@@ -364,9 +401,6 @@ function renderDock() {
     ${trialText ? `<p class="note trial-pill"><b>Trial:</b> ${escapeHtml(trialText)} · separate saves &amp; records</p>` : ''}
     ${onField ? resumeBanner() : ''}
     ${laurelBanner(state)}
-    ${onField ? `<p id="glance" class="glance">${escapeHtml(glanceText)}</p>` : ''}
-    ${onField ? companyRoster() : ''}
-    ${onField ? `<p class="aim"><b>${escapeHtml(clock.title)}</b> ${escapeHtml(clock.detail)}</p>` : ''}
     ${onField && strategic ? `<p class="note order">${escapeHtml(strategic)}</p>` : ''}
     ${coach ? coachCard(coach, Boolean(state.selectedUnitId || state.selectedBuildingId)) : ''}
     ${plan ? planCard(plan, { brief: Boolean(state.selectedUnitId || state.selectedBuildingId), hideable: true }) : ''}
@@ -391,7 +425,7 @@ function companyRoster() {
       unit.hasActed ? 'spent' : 'ready',
       unit.id === state.selectedUnitId ? 'current' : '',
       unit.fortified > 0 ? 'guard' : '',
-      endArmed && !unit.hasActed && !unit.order ? 'owing' : '',
+      endArmed && !unit.hasActed && !unit.order && !unit.routed ? 'owing' : '',
       unit.order ? 'ordered' : '',
       freshCompany.has(unit.id) ? 'fresh' : '',
       near.has(unit.id) && !posted.has(unit.id) ? 'near' : '',
@@ -405,9 +439,12 @@ function companyRoster() {
     const dawn = dawnStepFor(state, unit);
     const dawnMark = dawn ? `<span class="seat-dawn">${dawn.tiles.length}</span>` : '';
     const dawnTitle = unit.order ? ` · ${describeOrder(state, unit)}` : dawn ? ` · could reveal ${countTiles(dawn.tiles.length)}` : '';
-    return `<button type="button" class="${classes}" data-cmd="seat" data-unit="${escapeHtml(unit.id)}" title="${escapeHtml(unit.name)}${unit.fortified ? ` · guard ${unit.fortified}` : ''}${dawnTitle}">${key}${guard}${fresh}${unit.order ? `<span class="seat-order">${ORDER_MARKS[unit.order.type] || ''}</span>` : dawnMark}<span class="seat-face">${unitPortrait(unit)}</span><em>${escapeHtml(name)}</em></button>`;
+    return `<button type="button" class="${classes}" data-cmd="seat" data-unit="${escapeHtml(unit.id)}" title="${escapeHtml(unit.name)}${unit.fortified ? ` · guard ${unit.fortified}` : ''}${dawnTitle}">${key}${guard}${fresh}${unit.order ? `<span class="seat-order">${ORDER_MARKS[unit.order.type] || ''}</span>` : dawnMark}<span class="seat-face">${unitPortrait(unit)}</span>${unit.hp < unit.maxHp ? `<span class="seat-hp${unit.hp * 3 <= unit.maxHp ? ' low' : ''}"><i style="width:${Math.round((100 * unit.hp) / unit.maxHp)}%"></i></span>` : ''}<em>${escapeHtml(name)}</em></button>`;
   }).join('');
-  return `<div class="company">${living}${coming.map(comingSeat).join('')}</div>`;
+  const flags = bannerStatus(state);
+  const more = flags.halls.filter((hall) => !hall.raised).map((hall) => hall.name);
+  const how = `War banners: ${flags.used} of ${flags.limit} fly. ${more.length ? `A first ${more.join(', ')}, or a higher tier of Olundar Prime, adds one each.` : 'A higher tier of Olundar Prime adds one.'} Engineers and scouts need none.`;
+  return `<div class="company"><span class="banners${flags.free ? '' : ' full'}" title="${escapeHtml(how)}"><i aria-hidden="true"></i><b>${flags.used}/${flags.limit}</b><small>banners</small></span>${living}${coming.map(comingSeat).join('')}</div>`;
 }
 
 function comingCompany() {
@@ -508,7 +545,7 @@ function besidePhrase(building) {
 
 function owingPhrase() {
   const company = olundarCompany(state);
-  const owing = company.filter((unit) => !unit.hasActed && !unit.order);
+  const owing = company.filter((unit) => !unit.hasActed && !unit.order && !unit.routed);
   if (!owing.length) return '';
   const shown = owing.slice(0, 4).map((unit) => {
     const index = company.indexOf(unit);
@@ -659,18 +696,26 @@ function orderButton({ cmd, attrs = '', name, cost, armed = false, enabled = tru
   return `<button type="button" data-cmd="${cmd}" ${attrs} ${classes ? `class="${classes}"` : ''} ${open ? '' : 'disabled'}>${escapeHtml(name)} · ${escapeHtml(bill.text)}</button>`;
 }
 
-function unitPortrait(unit) {
-  const index = UNIT_SPRITE_ORDER.indexOf(unit.type);
+// A picture of the miniature itself; the painted sprite stands in where 3D is not to be had.
+function picture(type, faction, work) {
+  const tone = faction === 'dead' ? 'dead' : 'living';
+  const shot = board.pointOfTile ? portrait(type, faction, work) : '';
+  if (shot) return `<span class="portrait-plate ${tone}"><img src="${shot}" alt="" draggable="false" /></span>`;
+  const index = (work ? BUILDING_SPRITE_ORDER : UNIT_SPRITE_ORDER).indexOf(type);
   if (index < 0) return '';
-  const tone = unit.faction === 'dead' ? 'dead' : 'living';
-  return `<div class="portrait-plate ${tone}"><div class="portrait" style="background-position:${-index * 78}px 0"></div></div>`;
+  return `<span class="portrait-plate ${tone}"><span class="portrait${work ? ' building' : ''}" style="--frame:${index}"></span></span>`;
 }
 
-function buildingPortrait(building) {
-  const index = BUILDING_SPRITE_ORDER.indexOf(building.type);
-  if (index < 0) return '';
-  const tone = building.faction === 'dead' ? 'dead' : 'living';
-  return `<div class="portrait-plate ${tone}"><div class="portrait building" style="background-position:${-index * 86}px 0"></div></div>`;
+function unitPortrait(unit) { return picture(unit.type, unit.faction, false); }
+function buildingPortrait(building) { return picture(building.type, building.faction, true); }
+
+// A thing to raise or train, shown by its picture with its price beneath.
+function pictureButton({ cmd, attrs, name, short, cost, face, title = '', armed = false, enabled = true }) {
+  const bill = purse(cost);
+  const open = enabled && !bill.short;
+  const price = Object.entries(cost || {}).filter(([, amount]) => amount)
+    .map(([id, amount]) => `<i class="res-${id}${(state.factions.olundar.resources[id] || 0) < amount ? ' lacking' : ''}">${RESOURCE_ICONS[id] || ''}${amount}</i>`).join('');
+  return `<button type="button" class="pick${armed && open ? ' armed' : ''}${bill.short ? ' short' : ''}" data-cmd="${cmd}" ${attrs} aria-label="${escapeHtml(`${name}, ${bill.text}`)}" title="${escapeHtml(title || name)}" ${open ? '' : 'disabled'}>${face}<b>${escapeHtml(short || name)}</b><span class="price">${price}</span></button>`;
 }
 
 function orderGlance() {
@@ -743,7 +788,9 @@ function orderGlance() {
 
 function renderGlance() {
   const glance = document.querySelector('#glance');
-  if (glance) glance.textContent = orderGlance();
+  if (!glance) return;
+  // A selected company already fills the panel, so the caption speaks only for the map.
+  glance.textContent = hover && state.status === 'playing' ? orderGlance() : '';
 }
 
 // The end of a campaign: what happened, why, and the record to beat next time.
@@ -834,8 +881,8 @@ function fieldTab() {
   if (state.status !== 'playing') return endingCard();
   if (!unit && !building) {
     const owed = owingPhrase();
-    const line = owed ? `${owed} Press a seat, or N.` : 'The company has spent its orders.';
-    return `<section class="card"><h2>The valley holds</h2><p>${escapeHtml(line)}</p><p class="note">Books next turn: ${escapeHtml(booksLine())}.</p><p class="note">A gold pennant means a company still owes an order. Select one: gold tiles are safe steps, crimson tiles are in enemy reach, and red brackets mark foes it can strike.</p>${buildHint()}</section>`;
+    const line = owed ? `${owed} Pick one below, or press N.` : 'The company has spent its orders.';
+    return `<section class="card"><p>${escapeHtml(line)}</p><p class="note">Next harvest: ${escapeHtml(booksLine())}.</p><p class="note">A gold ring marks a company that still needs an order. Select one: gold ground is a safe step, red ground is in enemy reach.</p>${buildHint()}</section>`;
   }
   if (unit) return unitCard(unit);
   return buildingCard(building);
@@ -858,11 +905,6 @@ function booksLine() {
 function upkeepPhrase(def) {
   const parts = Object.entries(def?.upkeep || {}).filter(([, amount]) => amount).map(([id, amount]) => `${amount} ${id}`);
   return parts.length ? `upkeep ${parts.join(', ')}` : '';
-}
-
-function upkeepLine(def) {
-  const phrase = upkeepPhrase(def);
-  return phrase ? `<p class="note">${escapeHtml(phrase[0].toUpperCase() + phrase.slice(1))}.</p>` : '';
 }
 
 function threatLine(unit) {
@@ -901,7 +943,7 @@ function unitCard(unit) {
       <ul class="stats">
         <li><b>${unit.hp}/${unit.maxHp}</b><span>Health</span></li>
         <li><b>${mine ? effectiveMoveRange(state, unit) : def.move}</b><span>Move</span></li>
-        <li><b>${def.attack + unitRank(unit).attack + (unit.captain?.attack || 0) + (mine && getCofferOrderStatus(state).activeLabel ? 2 : 0)}</b><span>Attack</span></li>
+        <li><b>${def.attack + unitRank(unit).attack + armsOf(unit) + (unit.bound || 0) + (unit.captain?.attack || 0) + (mine && getCofferOrderStatus(state).activeLabel ? 2 : 0)}</b><span>Attack</span></li>
         <li><b>${def.range}</b><span>Range</span></li>
       </ul>
       <div class="bar"><span style="width:${Math.round(100 * unit.hp / unit.maxHp)}%"></span></div>
@@ -910,7 +952,7 @@ function unitCard(unit) {
       ${mine && unit.order ? `<p class="note order-line"><b>${escapeHtml(describeOrder(state, unit))}</b></p>` : ''}
       ${unit.fortified > 0 ? `<p class="note">${held ? `Holds ${escapeHtml(held.name)} until this unit moves or strikes.` : 'Fortified. The guard holds until this unit moves or strikes.'}</p>` : ''}
       ${stoodNote(unit)}
-      ${buildType ? `<p class="note">Green brackets are open sites and gold ones are richer ground. The number is what the site will yield each turn.</p>` : ''}
+      ${buildType ? `<p class="note">Green squares are open sites and gold ones are richer ground. The number is what the site will yield each turn.</p>` : ''}
       ${mine && !unit.hasActed && state.status === 'playing' ? strikeTargetsBlock(unit) : ''}
       <div class="actions">
         ${buildType ? `<button type="button" data-cmd="cancel-build">Cancel build</button>` : ''}
@@ -922,13 +964,13 @@ function unitCard(unit) {
           ${mine ? orderButtons(unit) : ''}
         </div>
       </div>
-      ${mine && state.status === 'playing' ? warArtBlock(unit) : ''}
-      ${mine && !unit.hasActed && unit.moved ? '<p class="note">Already moved. It can still strike a foe in a red bracket, or fortify.</p>' : ''}
-      ${mine && !unit.hasActed && !unit.moved && !unit.order ? `<p class="note">Click a gold tile to move, or any known ground farther off to march there over several turns.${def.tags.includes('mounted') ? ' Riding 2 or more tiles before striking charges for +2.' : ''}</p>` : ''}
+      ${mine && state.status === 'playing' ? warArtBlock(unit) + armsBlock(unit) : ''}
+      ${mine && !unit.hasActed && unit.moved ? '<p class="note">Already moved. It can still strike a foe on a red square, or fortify.</p>' : ''}
+      ${mine && !unit.hasActed && unit.routed ? '<p class="note rout"><b>Rout.</b> It broke a foe, so it may march and strike once more this turn.</p>' : ''}
+      ${mine && !unit.hasActed && !unit.moved && !unit.order && !unit.routed ? `<p class="note">Click a pale gold square to move, or any known ground farther off to march there over several turns.${def.tags.includes('mounted') ? ' Riding 2 or more tiles before striking charges for +2.' : ''}</p>` : ''}
       ${rankLine(unit)}
-      ${unit.captain ? '' : `<p class="unit-text">${escapeHtml(def.text)}</p>`}
       ${rally ? `<p class="note">${escapeHtml(rally)}</p>` : ''}
-      ${upkeepLine(def)}
+      ${unit.captain ? '' : `<p class="unit-text">${escapeHtml(def.text)}${upkeepPhrase(def) ? ` ${escapeHtml(upkeepPhrase(def).replace(/^./, (c) => c.toUpperCase()))}.` : ''}</p>`}
     </section>
   `;
 }
@@ -1006,6 +1048,15 @@ function artSummary(forecast, unit) {
 }
 
 // Each company's one war art: what it does, who it would hit, and when it is ready again.
+// Arms: where a rich realm turns its stores into strength, one company at a time.
+function armsBlock(unit) {
+  const offer = armsOffer(state, unit);
+  const worn = armsOf(unit) ? `<b>${escapeHtml(ARMS_TIERS[armsOf(unit) - 1].name)}</b> +${armsOf(unit)} attack, +${armsOf(unit) * ARMS_HP} health.` : '';
+  if (!offer) return worn ? `<p class="note arms-worn">${worn}</p>` : '';
+  const why = offer.ok ? `+1 attack and +${ARMS_HP} health, for good.` : offer.reason;
+  return `<div class="arms-row">${worn ? `<p class="note arms-worn">${worn}</p>` : ''}${orderButton({ cmd: 'arm', name: offer.name, cost: offer.cost, enabled: offer.ok })}<small class="choice-hint">${escapeHtml(why)}</small></div>`;
+}
+
 function warArtBlock(unit) {
   const art = warArtStatus(state, unit);
   if (!art) return '';
@@ -1136,7 +1187,7 @@ function upgradePreviewText(building) {
   }
   const yieldText = formatYieldLine(yieldDiff);
   if (yieldText) gains.push(`${yieldText}/turn`);
-  if (building.type === 'city') gains.push('+10 housing, +1 morale');
+  if (building.type === 'city') gains.push('+10 housing, +1 morale, +1 war banner');
   if (def.trains?.length) {
     gains.push('+1 queue');
     if (nextLevel === 2) gains.push('−1 train turn');
@@ -1161,7 +1212,7 @@ function buildingCard(building) {
     const turns = trainingTurnsFor(building, type);
     const bite = upkeepPhrase(unit);
     const name = bite ? `Train ${unit.name} (${turns}t, ${bite})` : `Train ${unit.name} (${turns}t)`;
-    return orderButton({ cmd: 'train', attrs: `data-unit="${type}"`, name, cost: unit.cost, enabled: !queueFull });
+    return pictureButton({ cmd: 'train', attrs: `data-unit="${type}"`, name, short: `${unit.name}, ${turns}t`, title: `${name}. ${unit.text}`, cost: unit.cost, enabled: !queueFull, face: picture(type, 'olundar', false) });
   }).join('') : '';
   const maxTier = (building.upgraded || 0) >= 2;
   const upgradeBlock = ready
@@ -1207,7 +1258,7 @@ function buildingCard(building) {
         return `<p class="note">${escapeHtml(line)}</p>`;
       }).join('') : ''}
       <div class="actions">
-        ${trains}
+        ${trains ? `<div class="picks">${trains}</div>` : ''}
         ${upgradeBlock}
       </div>
     </section>
@@ -1222,14 +1273,14 @@ function workMeter(building, def) {
 }
 
 function buildButtons() {
-  return BUILD_ORDER.map((type) => {
+  return `<div class="picks">${BUILD_ORDER.map((type) => {
     const def = BUILDING_TYPES[type];
-    return orderButton({ cmd: 'arm-build', attrs: `data-building="${type}"`, name: def.name, cost: def.cost, armed: buildType === type });
-  }).join('');
+    return pictureButton({ cmd: 'arm-build', attrs: `data-building="${type}"`, name: def.name, title: `${def.name}: ${def.text}`, cost: def.cost, armed: buildType === type, face: picture(type, 'olundar', true) });
+  }).join('')}</div>`;
 }
 
 function buildHint() {
-  return buildType ? '<p class="note">Green brackets are open sites and gold ones are richer ground. The number is what the site will yield each turn.</p>' : '';
+  return buildType ? '<p class="note">Green squares are open sites and gold ones are richer ground. The number is what the site will yield each turn.</p>' : '';
 }
 
 function standingRecordText(scenarioId, difficultyId, trials = []) {
@@ -1657,6 +1708,12 @@ function onDockClick(event) {
     paint();
     return;
   }
+  if (cmd === 'arm') {
+    const unit = state.units.find((item) => item.id === state.selectedUnitId);
+    if (!unit) return;
+    if (run(armCommand(unit.id), { stay: true })?.ok !== false) board.play({ kind: 'promote', x: unit.x, y: unit.y, duration: 900 });
+    return;
+  }
   if (cmd === 'plan-go') {
     planGo();
     return;
@@ -2074,6 +2131,7 @@ function run(command, options = {}) {
     const held = state.buildings.find((building) => building.id === stayBuilding);
     if (held && !options.quietStay) text = `${text} Stands beside ${held.name}.`;
   }
+  if (result?.rout) text = `${text} A rout! ${result.attackerName || 'The company'} may march and strike again.`;
   if (nextUnit) text = `${text} ${nextUnit.name} is next.`;
   if (command.type === 'move' && result?.strikeReady) text = `${text} A foe is in reach: strike now, or fortify.`;
   if (result?.ok !== false) resumePrompt = null;
@@ -2254,6 +2312,10 @@ function playCue(cue, result) {
 }
 
 function playRewards(result, tx, ty, fx, fy, delay = 0) {
+  if (result?.rout && !result.attackerDestroyed) {
+    board.play({ kind: 'promote', x: fx, y: fy, duration: 900, delay: delay + 260 });
+    board.play({ kind: 'damage', x: fx, y: fy, text: 'Rout! Strike again', tone: 'rank', size: 0.26, lift: 0.3, duration: 1500, delay: delay + 260 });
+  }
   if (result?.spoils) {
     board.play({ kind: 'damage', x: tx, y: ty, text: `+${formatCost(result.spoils)}`, tone: 'spoils', size: 0.22, lift: 0.1, duration: 1500, delay: delay + 280 });
     setTimeout(() => playAudioCue('discovery'), delay + 280);
@@ -2396,6 +2458,9 @@ function turnBanner(events) {
   } else if (captain) {
     subtitle = `${captain.name} falls. A laurel is won`;
     tone = 'good';
+  } else if (state.turn - 1 === getDeadwalkerCampaign(state).dusk || state.turn === getDeadwalkerCampaign(state).dusk) {
+    subtitle = 'The Long Night begins. Every march will be stronger than the last';
+    tone = 'danger';
   } else if (surge) {
     subtitle = `The march surges: ${surge.count} dead strike together`;
     tone = 'danger';
@@ -2836,12 +2901,29 @@ function openTitle() {
   modal.innerHTML = titleHtml(resumePrompt);
   modal.hidden = false;
   modal.classList.add('at-title');
+  document.body.classList.add('titled');
+  board.pose?.('title');
   modal.querySelector('.primary')?.focus({ preventScroll: true });
+}
+
+// Tells the table which part of the window the panels leave open.
+function fitTable() {
+  if (!board.setInsets) return;
+  const area = canvas.getBoundingClientRect();
+  if (document.body.classList.contains('titled')) { board.setInsets({ left: area.width > 700 ? area.width * 0.42 : 0, right: 0, top: 0, bottom: area.width > 700 ? 0 : area.height * 0.45 }); return; }
+  const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+  const narrow = area.width <= 860, bar = box('.bar');
+  if (narrow) board.setInsets({ left: 0, right: 0, top: bar.bottom - area.top, bottom: Math.max(0, area.bottom - box('.ranks').top) });
+  else board.setInsets({ left: 0, right: area.right - box('#dock').left, top: bar.bottom - area.top, bottom: 96 });
 }
 
 function closeModal() {
   modal.hidden = true;
+  if (!modal.classList.contains('at-title')) return;
   modal.classList.remove('at-title');
+  document.body.classList.remove('titled');
+  board.pose?.('play');
+  fitTable();
 }
 
 function onTitleChoice(choice) {
@@ -2961,19 +3043,24 @@ function openGuide() {
       <h2>War table guide</h2>
       <section class="guide-sec">
         <h3>Controls &amp; shortcuts</h3>
-        <p class="guide-keys"><b>Mouse:</b> click a company, then a gold tile to move or a red-bracketed foe to strike. Click known ground farther off to march there over several turns; hold <kbd>Shift</kbd> to send the whole army.</p>
+        <p class="guide-keys"><b>Mouse:</b> click a company, then a pale gold square to move or a foe on red to strike. Click known ground farther off to march there over several turns; hold <kbd>Shift</kbd> to send the whole army.</p>
         <p class="guide-keys"><b>Touch:</b> the first tap on a foe or a far tile previews it, the second confirms. Pinch to zoom. Tap <kbd>!</kbd> for enemy reach.</p>
         <p class="guide-keys"><b>Keys:</b> <kbd>N</kbd> next unit · <kbd>1–9</kbd> seats · <kbd>F</kbd> fortify · <kbd>G</kbd> stand sentry · <kbd>X</kbd> explore · <kbd>T</kbd> danger zone · <kbd>E</kbd>×2 or <kbd>Shift+E</kbd> end turn · <kbd>Esc</kbd> cancel or deselect · <kbd>Ctrl/Cmd+Z</kbd> undo · <kbd>Ctrl/Cmd+S</kbd> save · <kbd>?</kbd> guide.</p>
       </section>
       <section class="guide-sec">
         <h3>Fighting well</h3>
+        <p class="guide-keys"><b>Rout:</b> a company that fells a foe may march and strike once more that turn. Soften with archers, finish with the line, and roll them up.</p>
+        <p class="guide-keys"><b>Banners:</b> each fighting company needs one. You start with ${BASE_BANNERS}; the first Barracks, Archery Yard, Stable, Workshop and Outpost add one each, and so does each tier of Olundar Prime.</p>
+        <p class="guide-keys"><b>Arms:</b> with stores to spare, re-arm a company in supply: +1 attack and +${ARMS_HP} health for good, up to three times.</p>
+        <p class="guide-keys"><b>Vorgath:</b> he waits by the Bone Portal and weakens with every deadwork you raze and captain you fell.</p>
+        <p class="guide-keys"><b>The Long Night:</b> it falls on turn ${getDeadwalkerCampaign(state).dusk}. After that each march is stronger than the last, so finish the war before it wears you down.</p>
         <p class="guide-keys"><b>Pincer:</b> a melee blow lands for +2 when a friend stands on the foe's far side. The dead can do it to you.</p>
         <p class="guide-keys"><b>War arts:</b> every company knows one. It takes the place of a strike and then needs a few turns to recover.</p>
         <p class="guide-keys"><b>Captains:</b> each march follows a named captain under a red crown who strengthens the dead around it. Fell it and you choose a laurel, a strength that lasts the campaign.</p>
         <p class="guide-keys"><b>Marches:</b> the living houses let them pass. A house with a Survival Pact fights them on the road.</p>
         <p class="guide-keys"><b>Home:</b> Olundar Prime and each finished Watchtower shoot the nearest dead every night. Barrows keep opening near home, and larger armies wake larger bands, so leave a guard behind.</p>
         <p class="guide-keys"><b>The gates:</b> once in a campaign, a blow that would take Olundar Prime leaves it standing and arms two levies.</p>
-        <p class="guide-keys"><b>The Last March:</b> when Vorgath falls, the horde turns on Olundar Prime and the Portal pours out more until you break it.</p>
+        <p class="guide-keys"><b>The Last March:</b> when Vorgath falls, the horde turns on Olundar Prime and the Portal pours out more while it tears itself apart. Break it, or hold the city until it is gone.</p>
         <p class="guide-keys"><b>Standing orders:</b> marching, exploring, and sentry companies act when you end the turn. They stop and ask for you when a foe draws near.</p>
       </section>
       <section class="guide-sec">

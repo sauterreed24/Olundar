@@ -20,7 +20,7 @@ try {
 }
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const mime = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp' };
+const mime = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2' };
 const server = createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   let file = path.join(root, url === '/' ? 'index.html' : url);
@@ -33,7 +33,8 @@ const server = createServer((req, res) => {
   createReadStream(file).pipe(res);
 });
 await new Promise((resolve) => server.listen(0, resolve));
-const base = `http://localhost:${server.address().port}/`;
+// The container draws WebGL in software, so ask for the light table.
+const base = `http://localhost:${server.address().port}/?quality=low`;
 
 const results = [];
 const step = async (name, fn) => {
@@ -199,8 +200,8 @@ await step('A lost campaign ends on a recap with its cause and a personal record
   assert(/Olundar has fallen/.test(first), 'The dock should say Olundar has fallen.');
   assert(/against Olundar's holdings/.test(first), `The recap should name what brought the capital down: ${first.slice(0, 300)}`);
   assert(/longest stand yet/i.test(first), 'The first defeat should set a personal record.');
-  await page.click('text=COUNCIL');
-  await page.click('text=FIELD');
+  await page.click('[data-tab="council"]');
+  await page.click('[data-tab="field"]');
   await page.waitForTimeout(200);
   assert(/longest stand yet/i.test(await page.$eval('#dock', (el) => el.innerText)), 'A repaint must keep the new-record line on screen.');
   // An ending seen from another tab must still be recorded.
@@ -209,13 +210,13 @@ await step('A lost campaign ends on a recap with its cause and a personal record
   await page.waitForSelector('#modal button[data-slot]');
   await page.click('#modal button[data-slot]');
   await page.waitForTimeout(500);
-  await page.click('text=LOG');
+  await page.click('[data-tab="log"]');
   await page.keyboard.press('e');
   await page.keyboard.press('e');
   await page.waitForTimeout(2500);
   const stored = await page.evaluate(() => localStorage.getItem('olundar.deadwalker.records'));
   assert(stored && stored.includes('founding:standard'), 'A defeat seen on the Log tab must still be recorded.');
-  await page.click('text=FIELD');
+  await page.click('[data-tab="field"]');
   const again = await loadDoomed();
   assert(/Your longest stand in .* is turn 2/.test(again), `A repeat defeat should show the standing record: ${again.slice(0, 300)}`);
 });
@@ -293,7 +294,7 @@ await step('Trials switch on via New dialog or ?try= and keep saves separate fro
 
   // URL flag ?try=court activates the trial directly
   const urlTab = await browser.newPage();
-  await urlTab.goto(new URL('?try=court', base).href, { waitUntil: 'networkidle' });
+  await urlTab.goto(new URL('?try=court&quality=low', base).href, { waitUntil: 'networkidle' });
   await urlTab.waitForTimeout(400);
   const urlDock = await urlTab.$eval('#dock', (el) => el.innerText);
   await urlTab.close();
@@ -301,7 +302,7 @@ await step('Trials switch on via New dialog or ?try= and keep saves separate fro
 });
 
 // Load a crafted campaign through the ordinary Load dialog. The camera then centres on
-// the capital, so a tile's place on the page follows from the board's own size rule.
+// the capital.
 async function openScene(build) {
   const scene = await page.evaluate(build);
   await page.evaluate((data) => {
@@ -314,12 +315,9 @@ async function openScene(build) {
   return scene;
 }
 async function clickTile(scene, x, y, options = {}) {
-  const box = await page.$eval('#board', (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, w: el.clientWidth, h: el.clientHeight }; });
-  const tile = Math.max(42, Math.min(78, Math.floor(Math.min(box.w / 16, box.h / 11))));
-  const cam = (at, span, limit) => Math.max(0, Math.min(at - span / 2 + 0.5, limit - span));
-  const camX = cam(scene.city.x, box.w / tile, scene.map.w);
-  const camY = cam(scene.city.y, box.h / tile, scene.map.h);
-  await page.mouse.move(box.left + (x - camX + 0.5) * tile, box.top + (y - camY + 0.5) * tile);
+  // The table answers where a tile stands on the page once the camera has settled.
+  const at = await page.evaluate(([tx, ty]) => window.olundarTable.pointOfTile(tx, ty), [x, y]);
+  await page.mouse.move(at.x, at.y);
   await page.waitForTimeout(120);
   const glance = await page.$eval('#glance', (el) => el.textContent);
   if (options.shift) await page.keyboard.down('Shift');
@@ -394,7 +392,10 @@ await step('Felling a march captain opens the laurel draft, and a war art can be
   await page.click('[data-cmd="art-aim"]');
   await clickTile(scene, scene.thrall.x, scene.thrall.y);
   await page.waitForTimeout(100);
-  assert(/Pinning Volley/.test(await page.$eval('#toast', (el) => el.textContent)), 'A click on an aimed foe should loose the war art.');
+  {
+    const said = await page.$eval('#toast', (el) => el.textContent);
+    assert(/Pinning Volley/.test(said), `A click on an aimed foe should loose the war art, saw: ${said}`);
+  }
   await page.click(`[data-unit="${scene.unit}"]`);
   await page.click('[data-cmd="quick-strike"].primary');
   await page.waitForSelector('#modal:not([hidden]) .laurel-draft', { timeout: 5000 });

@@ -4,6 +4,7 @@
  */
 
 import {
+  armCompany,
   attackBuilding,
   attackUnit,
   moveUnit,
@@ -147,6 +148,8 @@ export class Command {
         return startConstruction(state, payload.unitId, payload.buildingType, payload.x, payload.y);
       case 'train':
         return startTraining(state, payload.buildingId, payload.unitType);
+      case 'arm':
+        return armCompany(state, payload.unitId);
       case 'upgrade':
         return upgradeBuilding(state, payload.buildingId);
       case 'diplomacy':
@@ -197,6 +200,10 @@ export function trainCommand(buildingId, unitType) {
 
 export function upgradeCommand(buildingId) {
   return new Command('upgrade', { buildingId }, 'Upgrade building');
+}
+
+export function armCommand(unitId) {
+  return new Command('arm', { unitId }, 'Arm company');
 }
 
 export function diplomacyCommand(factionId, actionId) {

@@ -13,44 +13,45 @@
       "morale": 2
     },
     "deadwalker": {
-      "startTurn": 4,
-      "thrallEvery": 3,
-      "archerEvery": 5,
-      "knightEvery": 8,
-      "outpostEvery": 8
+      "startTurn": 3,
+      "thrallEvery": 4,
+      "archerEvery": 6,
+      "knightEvery": 9,
+      "outpostEvery": 9
     },
     "march": {
-      "firstTurn": 18,
-      "interval": 12,
+      "firstTurn": 12,
+      "interval": 10,
       "size": 2,
-      "growth": 1,
+      "growth": 0.5,
       "cap": 6,
       "menacePerTurn": 1,
       "captainHp": 2,
-      "captainAttack": 0
+      "captainAttack": 0,
+      "dusk": 110
     },
     "raids": {
       "turns": [
-        8,
-        15
+        6,
+        11
       ],
       "size": 2,
       "later": {
-        "first": 30,
-        "every": 14,
+        "first": 20,
+        "every": 12,
         "size": 2,
         "growth": 0.34,
-        "cap": 4
+        "cap": 3
       }
     },
     "lastMarch": {
-      "horde": 5,
-      "every": 8,
+      "horde": 4,
+      "every": 6,
       "size": 1,
-      "growth": 0.5,
-      "cap": 3
+      "growth": 0.34,
+      "cap": 2
     },
-    "host": 9
+    "host": 6
   },
   "standard": {
     "id": "standard",
@@ -59,44 +60,45 @@
     "resourceDelta": {},
     "deadwalker": {
       "startTurn": 2,
-      "thrallEvery": 2,
-      "archerEvery": 4,
-      "knightEvery": 6,
-      "outpostEvery": 5
+      "thrallEvery": 3,
+      "archerEvery": 5,
+      "knightEvery": 7,
+      "outpostEvery": 7
     },
     "march": {
-      "firstTurn": 12,
-      "interval": 9,
+      "firstTurn": 8,
+      "interval": 8,
       "size": 4,
-      "growth": 1.5,
-      "cap": 13,
+      "growth": 1,
+      "cap": 12,
       "menacePerTurn": 1,
       "captainHp": 4,
-      "captainAttack": 1
+      "captainAttack": 1,
+      "dusk": 80
     },
     "raids": {
       "turns": [
-        6,
-        11,
-        17
+        5,
+        9,
+        13
       ],
       "size": 2,
       "later": {
-        "first": 26,
+        "first": 18,
         "every": 10,
-        "size": 4,
-        "growth": 2,
-        "cap": 12
+        "size": 3,
+        "growth": 0.75,
+        "cap": 6
       }
     },
     "lastMarch": {
-      "horde": 16,
-      "every": 5,
-      "size": 3,
+      "horde": 12,
+      "every": 4,
+      "size": 2,
       "growth": 0.5,
-      "cap": 7
+      "cap": 5
     },
-    "host": 12
+    "host": 7
   },
   "legion": {
     "id": "legion",
@@ -110,44 +112,45 @@
     },
     "deadwalker": {
       "startTurn": 2,
-      "thrallEvery": 2,
-      "archerEvery": 3,
-      "knightEvery": 5,
-      "outpostEvery": 4
+      "thrallEvery": 3,
+      "archerEvery": 4,
+      "knightEvery": 6,
+      "outpostEvery": 6
     },
     "march": {
-      "firstTurn": 9,
+      "firstTurn": 7,
       "interval": 7,
-      "size": 3,
-      "growth": 1.5,
-      "cap": 14,
+      "size": 4,
+      "growth": 1.25,
+      "cap": 13,
       "menacePerTurn": 2,
       "captainHp": 6,
-      "captainAttack": 1
+      "captainAttack": 1,
+      "dusk": 74
     },
     "raids": {
       "turns": [
-        5,
-        9,
-        14
+        4,
+        7,
+        11
       ],
       "size": 3,
       "later": {
-        "first": 22,
+        "first": 16,
         "every": 9,
-        "size": 5,
-        "growth": 2.5,
-        "cap": 14
+        "size": 3,
+        "growth": 1,
+        "cap": 7
       }
     },
     "lastMarch": {
-      "horde": 16,
-      "every": 5,
-      "size": 3,
+      "horde": 11,
+      "every": 4,
+      "size": 2,
       "growth": 0.5,
-      "cap": 8
+      "cap": 6
     },
-    "host": 13
+    "host": 8
   },
   "hollowCrown": {
     "id": "hollowCrown",
@@ -163,45 +166,46 @@
     },
     "deadwalker": {
       "startTurn": 1,
-      "thrallEvery": 1,
-      "archerEvery": 3,
-      "knightEvery": 4,
-      "outpostEvery": 3
+      "thrallEvery": 2,
+      "archerEvery": 4,
+      "knightEvery": 5,
+      "outpostEvery": 5
     },
     "march": {
-      "firstTurn": 6,
-      "interval": 6,
+      "firstTurn": 5,
+      "interval": 7,
       "size": 4,
-      "growth": 1,
-      "cap": 12,
+      "growth": 1.5,
+      "cap": 15,
       "menacePerTurn": 2,
       "captainHp": 10,
       "captainAttack": 2,
       "boundHp": 2,
-      "boundAttack": 1
+      "boundAttack": 1,
+      "dusk": 70
     },
     "raids": {
       "turns": [
-        4,
-        8,
-        12
+        3,
+        6,
+        10
       ],
       "size": 3,
       "later": {
-        "first": 19,
+        "first": 14,
         "every": 8,
-        "size": 4,
-        "growth": 1,
-        "cap": 10
+        "size": 3,
+        "growth": 0.5,
+        "cap": 6
       }
     },
     "lastMarch": {
-      "horde": 22,
-      "every": 5,
-      "size": 3,
-      "growth": 1,
-      "cap": 9
+      "horde": 18,
+      "every": 4,
+      "size": 2,
+      "growth": 0.75,
+      "cap": 6
     },
-    "host": 14
+    "host": 8
   }
 }

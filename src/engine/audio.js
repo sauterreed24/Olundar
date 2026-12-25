@@ -190,6 +190,7 @@ const COMMAND_AUDIO_CUES = {
   attack: 'attack',
   build: 'build',
   upgrade: 'build',
+  arm: 'build',
   train: 'train',
   fortify: 'select',
   diplomacy: 'diplomacy',

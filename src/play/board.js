@@ -1491,7 +1491,7 @@ export function warClock(state) {
   if (camp.lastMarch) {
     const { marching, turnsLeft } = camp.lastMarch;
     const barrow = camp.raid ? ` Grave-dead rise near home ${camp.raid.turnsLeft <= 1 ? 'next turn' : `in ${camp.raid.turnsLeft}`}.` : '';
-    const pour = `The Portal pours again ${turnsLeft <= 1 ? 'next turn' : `in ${turnsLeft}`}. Break it.${barrow}`;
+    const pour = `The Portal lasts ${camp.lastMarch.nights} more night${camp.lastMarch.nights === 1 ? '' : 's'} and pours again ${turnsLeft <= 1 ? 'next turn' : `in ${turnsLeft}`}.${barrow}`;
     return { title: 'The Last March', detail: marching ? `${marching} dead make for Olundar Prime. ${pour}` : pour };
   }
   if (camp.breaking) return { title: 'Vorgath has fallen', detail: 'Tonight the horde turns on Olundar Prime. Break the Bone Portal.' };
@@ -1507,7 +1507,8 @@ export function warClock(state) {
     const where = camp.raid.revealed ? ` at ${camp.raid.x},${camp.raid.y}` : '';
     return { title: 'The barrows stir', detail: `Grave-dead rise${where} ${camp.raid.turnsLeft <= 1 ? 'next turn' : `in ${camp.raid.turnsLeft}`}.` };
   }
-  return { title: council.headline || 'War council', detail };
+  const night = camp.longNight ? ' The Long Night is here: every march is stronger than the last.' : camp.dusk && camp.dusk - state.turn <= 15 && camp.dusk > state.turn ? ` The Long Night falls in ${camp.dusk - state.turn}.` : '';
+  return { title: council.headline || 'War council', detail: `${detail}${night}` };
 }
 
 function paintWarClock(ctx, state, frame) {
@@ -3098,7 +3099,7 @@ let ironRouteMemo = { key: '', route: null };
 
 // The deadwork the War Plan names, ringed on the board so the advice has a place.
 let planMemo = { key: '', plan: null };
-function planFor(state) {
+export function planFor(state) {
   if (state.status !== 'playing') return null;
   let places = '';
   for (const u of state.units) if (u.faction === 'olundar') places += `${u.id}${u.x},${u.y},${u.hp};`;
@@ -3136,7 +3137,7 @@ function paintPlanTarget(ctx, state, frame) {
   ctx.restore();
 }
 
-function ironRouteFor(state) {
+export function ironRouteFor(state) {
   if (state.status !== 'playing' || state.buildings.some((b) => b.faction === 'olundar' && b.type === 'mine')) return null;
   let revealed = 0;
   for (const seen of state.revealed) if (seen) revealed += 1;
@@ -3452,7 +3453,7 @@ export function approachFor(state, unit, building) {
   return approach;
 }
 
-function dawnFromField(state, unit, field) {
+export function dawnFromField(state, unit, field) {
   if (!unit || !field) return null;
   let best = null;
   for (const [id, cost] of field) {
@@ -3473,7 +3474,7 @@ export function dawnStepFor(state, unit) {
   return dawnFromField(state, unit, movementField(state, unit));
 }
 
-function approachFromField(field, unit, building) {
+export function approachFromField(field, unit, building) {
   if (!unit || !building || !field) return null;
   const spots = [{ x: building.x, y: building.y }, ...neighbors4(building.x, building.y)];
   const here = spots.find((spot) => spot.x === unit.x && spot.y === unit.y);
@@ -3732,7 +3733,7 @@ function drawStrikePreview(ctx, frame, unit, strike) {
   ctx.restore();
 }
 
-function isAttackTarget(state, attacker, target) {
+export function isAttackTarget(state, attacker, target) {
   if (!target || target.id === attacker.id || !isEnemy(state, attacker.faction, target.faction)) return false;
   const def = UNIT_TYPES[attacker.type];
   const distance = Math.abs(attacker.x - target.x) + Math.abs(attacker.y - target.y);
@@ -3886,14 +3887,14 @@ export function musterOnTile(state, x, y) {
   return null;
 }
 
-function musterLabel(building) {
+export function musterLabel(building) {
   if (!building?.queue?.length || building.turnsLeft > 0) return '';
   const current = building.queue[0];
   const name = UNIT_TYPES[current.unitType]?.name || 'Troop';
   return `${name.split(' ').slice(-1)[0]} in ${current.turnsLeft}`;
 }
 
-function yieldLabel(state, building, limit = 1) {
+export function yieldLabel(state, building, limit = 1) {
   if (!building) return '';
   if (building.turnsLeft > 0) return `in ${building.turnsLeft}`;
   if (building.type === 'road') return '';
@@ -3907,7 +3908,7 @@ export function plannedYieldLabel(state, type, x, y) {
   return yieldLabel(state, { type, x, y, faction: 'olundar', upgraded: 0, turnsLeft: 0 });
 }
 
-function sitePlans(state, type, sites) {
+export function sitePlans(state, type, sites) {
   const plans = new Map();
   const scores = [];
   for (const id of sites || []) {

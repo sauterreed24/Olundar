@@ -13,26 +13,21 @@ export function escapeHtml(value) {
 }
 
 export function titleHtml(resume) {
-  const spots = (types) => types.map((frame) => `<span class="title-figure" style="--frame:${frame}"></span>`).join('');
   return `
-    <section class="dialog title-card" role="dialog" aria-modal="true" aria-labelledby="titleName">
-      <div class="title-scene" aria-hidden="true">
-        <div class="title-host living">${spots([1, 2, 3])}</div>
-        <div class="title-host dead">${spots([7, 10, 8])}</div>
-      </div>
-      <div class="title-words">
-        <h1 id="titleName">Olundar</h1>
-        <p class="title-tag">The dead have a king. The living have you.</p>
-        <p class="title-brief">Raise legions, find the last free peoples, and break the Bone Portal before Vorgath's marches bury the valley.</p>
-      </div>
+    <section class="title-card" role="dialog" aria-modal="true" aria-labelledby="titleName">
+      <h1 id="titleName">Olundar</h1>
+      <p class="title-tag">The dead have a king. The living have you.</p>
+      <p class="title-brief">Raise legions, find the last free peoples, and break the Bone Portal before Vorgath buries the valley.</p>
       <div class="title-actions">
-        ${resume ? `<button type="button" class="primary" data-title="continue">Continue · ${escapeHtml(resume.name)}, turn ${escapeHtml(resume.turn)}</button>` : ''}
+        ${resume ? `<button type="button" class="primary" data-title="continue">Continue <small>${escapeHtml(resume.name)}, turn ${escapeHtml(resume.turn)}</small></button>` : ''}
         <button type="button" ${resume ? '' : 'class="primary" '}data-title="begin">${resume ? 'Start over from turn 1' : 'Take command'}</button>
-        <button type="button" data-title="new">New campaign…</button>
-        <button type="button" data-title="load">Load</button>
-        <button type="button" data-title="guide">How to play</button>
+        <div class="title-more">
+          <button type="button" data-title="new">New campaign…</button>
+          <button type="button" data-title="load">Load</button>
+          <button type="button" data-title="guide">How to play</button>
+        </div>
       </div>
-      ${resume ? '' : '<p class="muted title-hint">Take command starts on Standard, which is a hard first war. New campaign offers Chronicle, a gentler one.</p>'}
+      ${resume ? '' : '<p class="title-hint">Take command starts on Standard, a hard first war. New campaign offers Chronicle, a gentler one.</p>'}
     </section>
   `;
 }
@@ -96,7 +91,7 @@ export function captainNote(unit) {
 // The opening coach walks a new commander through the first few orders. Progress is
 // read from the campaign itself, so doing a thing any way at all ticks it off.
 const COACH_STEPS = {
-  scout: { title: 'Send the scout out', text: 'Pick a gold tile to move it, or let it explore on its own.' },
+  scout: { title: 'Send the scout out', text: 'Pick a pale gold square to move it, or let it explore on its own.' },
   engineer: { title: 'Put the engineer to work', text: 'Select the engineer, choose a building, then a green site. A farm or lumber camp pays back fastest.' },
   training: { title: 'Train a company', text: 'Open Olundar Prime or the Barracks and queue a unit. It musters in a few turns.' },
   iron: { title: 'Reach for iron', text: '' },
@@ -133,11 +128,11 @@ export function coachCard(step, brief = false) {
     </section>`;
 }
 
-const PLAN_ACTS = new Set(['march', 'build', 'walk', 'train', 'explore']);
+const PLAN_ACTS = new Set(['march', 'build', 'walk', 'train', 'explore', 'arm', 'upgrade']);
 
 function planButton(step, primary) {
   if (!step) return '';
-  const cost = step.kind === 'build' ? BUILDING_TYPES[step.type].cost : step.kind === 'train' ? UNIT_TYPES[step.type].cost : null;
+  const cost = step.kind === 'build' ? BUILDING_TYPES[step.type].cost : step.kind === 'train' ? UNIT_TYPES[step.type].cost : step.cost || null;
   if (PLAN_ACTS.has(step.kind)) return `<button type="button" class="${primary ? 'primary' : ''}" data-cmd="plan-go">${escapeHtml(step.label)}${cost ? ` <small>${escapeHtml(formatCost(cost))}</small>` : ''}</button>`;
   if (step.kind === 'fight') return `<button type="button" class="${primary ? 'primary' : ''}" data-cmd="plan-show">Show me</button>`;
   return '';

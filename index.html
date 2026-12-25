@@ -2,47 +2,50 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#3a100e" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#1c100a" />
     <title>Olundar</title>
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./assets/icons/olundar-icon.svg" type="image/svg+xml" />
+    <link rel="preload" href="./vendor/fonts/marcellus.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="./src/play/play.css" />
   </head>
   <body>
-    <header class="bar">
-      <div class="brand">
-        <span class="mark" aria-hidden="true"></span>
-        <div>
-          <strong>Olundar</strong>
-          <small>Hold the living world</small>
-        </div>
-      </div>
-      <div id="resources" class="resources" aria-live="polite"></div>
-      <div class="bar-actions">
-        <strong id="turnLabel">Turn 1</strong>
-        <button id="nextUnit" type="button">Next unit</button>
-        <button id="endTurn" class="primary" type="button">End turn</button>
-        <button id="installTop" type="button" hidden>Install</button>
-        <button id="audioTop" type="button">Audio</button>
-        <button id="undoTop" type="button" disabled>Undo</button>
-        <button id="saveTop" type="button">Save</button>
-        <button id="loadTop" type="button">Load</button>
-        <button id="newTop" type="button">New</button>
-      </div>
-    </header>
     <main class="stage">
       <div class="map-frame">
         <canvas id="board" aria-label="Olundar campaign map"></canvas>
-        <div class="map-controls" role="group" aria-label="Map view">
-          <button id="zoomOut" type="button" title="Zoom out" aria-label="Zoom out">−</button>
-          <button id="zoomIn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
-          <button id="centerCam" type="button" title="Center on selection or capital" aria-label="Center map">⌖</button>
-          <button id="dangerToggle" type="button" title="Toggle enemy danger zone (T)" aria-label="Toggle enemy danger zone" aria-pressed="false">!</button>
-          <button id="guideTop" type="button" title="War table guide, minimap legend &amp; sound (?)" aria-label="War table guide and sound">?</button>
+      </div>
+      <header class="bar">
+        <div id="resources" class="resources" aria-live="polite"></div>
+        <div class="season">
+          <strong id="turnLabel">Turn 1</strong>
+          <span id="clock"></span>
         </div>
+        <div class="bar-actions">
+          <button id="undoTop" type="button" title="Undo the last order (Ctrl+Z)" disabled>Undo</button>
+          <button id="saveTop" type="button" title="Save (Ctrl+S)">Save</button>
+          <button id="loadTop" type="button">Load</button>
+          <button id="newTop" type="button">New</button>
+          <button id="audioTop" type="button">Audio</button>
+          <button id="installTop" type="button" hidden>Install</button>
+        </div>
+      </header>
+      <div class="map-controls" role="group" aria-label="Map view">
+        <button id="zoomOut" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+        <button id="zoomIn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+        <button id="centerCam" type="button" title="Center on selection or capital" aria-label="Center map">⌖</button>
+        <button id="dangerToggle" type="button" title="Show where the enemy can strike (T)" aria-label="Toggle enemy danger zone" aria-pressed="false">!</button>
+        <button id="guideTop" type="button" title="Guide, minimap legend and sound (?)" aria-label="War table guide and sound">?</button>
+      </div>
+      <div class="ranks">
+        <p id="glance" class="glance"></p>
+        <div id="muster" role="group" aria-label="Your companies"></div>
       </div>
       <aside id="dock" class="dock" aria-live="polite"></aside>
+      <div class="turn-block">
+        <button id="nextUnit" type="button" title="Next company that needs an order (N)">Next unit</button>
+        <button id="endTurn" class="primary" type="button">End turn</button>
+      </div>
     </main>
     <div id="modal" class="modal" hidden></div>
     <script type="module" src="./src/play/main.js"></script>

@@ -1,10 +1,10 @@
 {
   "STARTING_RESOURCES": {
-    "food": 80,
-    "wood": 70,
-    "stone": 20,
-    "iron": 25,
-    "gold": 55,
+    "food": 100,
+    "wood": 95,
+    "stone": 24,
+    "iron": 36,
+    "gold": 80,
     "influence": 3,
     "morale": 8,
     "dread": 0
