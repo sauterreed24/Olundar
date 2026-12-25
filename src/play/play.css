@@ -131,6 +131,7 @@ button small { font-weight: 400; opacity: 0.85; }
 .note.rout { color: var(--leaf); }
 .company em { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .company .seat-face, .company .portrait-plate { display: block; width: 100%; height: 100%; border: 0; }
+.company .portrait { margin: -4px 0 0 -9px; }
 .company .portrait-plate img { width: 100%; height: 100%; object-fit: cover; }
 .company button.ready { border: 2px solid var(--gold); }
 .company button.spent .seat-face { opacity: 0.42; filter: saturate(0.4); }
@@ -191,7 +192,7 @@ button small { font-weight: 400; opacity: 0.85; }
 .portrait-plate { display: grid; place-items: center; overflow: hidden; width: 84px; height: 84px; border-radius: 5px; border: 1px solid var(--line); background: radial-gradient(circle at 50% 74%, #8a5e35, #38200f 72%); }
 .portrait-plate.dead { background: radial-gradient(circle at 50% 74%, #4b6b52, #17150f 74%); }
 .portrait-plate img { width: 100%; height: 100%; object-fit: contain; user-select: none; }
-.portrait { width: 78px; height: 84px; background: url("../../assets/sprites/unit-atlas.png") calc(var(--frame) * -78px) 0 / calc(78px * 11) 104px no-repeat; }
+.portrait { display: block; flex: none; width: 78px; height: 84px; background: url("../../assets/sprites/unit-atlas.png") calc(var(--frame) * -78px) 0 / calc(78px * 11) 104px no-repeat; }
 .portrait.building { width: 84px; background: url("../../assets/sprites/building-atlas.png") calc(var(--frame) * -84px) 0 / calc(84px * 17) 84px no-repeat; }
 
 .stats { display: flex; justify-content: space-between; margin: 0 0 0.5rem; padding: 0; list-style: none; }
@@ -219,6 +220,7 @@ button small { font-weight: 400; opacity: 0.85; }
 .picks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .pick { display: flex; flex-direction: column; align-items: center; gap: 0.1rem; padding: 3px 2px 6px; text-align: center; }
 .pick .portrait-plate { width: 100%; height: 58px; border: 0; background: none; }
+.pick .portrait { zoom: 0.68; }
 .pick .portrait-plate img { height: 72px; object-fit: contain; }
 .pick b { font-weight: 500; font-size: 0.93rem; line-height: 1.05; }
 .price { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 0.4rem; font-size: 0.9rem; font-weight: 700; }

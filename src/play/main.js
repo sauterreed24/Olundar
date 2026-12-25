@@ -3066,16 +3066,14 @@ function openGuide() {
       <section class="guide-sec">
         <h3>Minimap legend</h3>
         <div class="legend-grid">
-          <span class="legend-item"><span class="legend-swatch" style="background:#f0c866"></span>Olundar (ready)</span>
-          <span class="legend-item"><span class="legend-swatch" style="background:#8a7040"></span>Olundar (spent)</span>
-          <span class="legend-item"><span class="legend-swatch" style="background:#79b8e6"></span>Pact ally</span>
-          <span class="legend-item"><span class="legend-swatch" style="background:#d8c29a"></span>Neutral living</span>
-          <span class="legend-item"><span class="legend-swatch" style="background:#ff6b57"></span>Hostile living</span>
-          <span class="legend-item"><span class="legend-swatch" style="background:#9cf38a"></span>Deadwalkers</span>
-          <span class="legend-item"><span class="legend-swatch boss" style="background:#9cf38a"></span>Vorgath (boss)</span>
-          <span class="legend-item"><span class="legend-swatch ring"></span>March rally</span>
-          <span class="legend-item"><span class="legend-swatch ring" style="border-color:#b9f27c"></span>Barrow raid</span>
-          <span class="legend-item"><span class="legend-swatch" style="background:rgba(216,48,38,0.55)"></span>Danger zone (!)</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#ffd257"></span>Your company, ready</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#a07c3c"></span>Your company, spent</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#ff4a30"></span>Foe in sight</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#9ccbf0"></span>Living house</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#fff3d2"></span>Your works</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#c7ff9a"></span>Works of the dead</span>
+          <span class="legend-item"><span class="legend-swatch ring" style="border-color:#ff4a30"></span>March gathering</span>
+          <span class="legend-item"><span class="legend-swatch ring" style="border-color:#8dff86"></span>Barrow raid (on the table)</span>
         </div>
       </section>
       <section class="guide-sec">

@@ -195,7 +195,7 @@ export function createOverlay(canvas) {
     }
     if (options.showPlan !== false) {
       const plan = planFor(state);
-      if (Number.isInteger(plan?.x)) { ring(frame, plan.x, plan.y, 0.62, '#ff5a3c', 2.5, [9, 6], march); const at = tilePoint(plan.x, plan.y, -0.02); chip('War plan', at.x, at.y + 44, { ink: '#ffe9cf', paper: 'rgba(120, 26, 18, 0.95)', edge: null, size: 12 }); }
+      if (Number.isInteger(plan?.x)) { ring(frame, plan.x, plan.y, 0.62, '#ff5a3c', 2.5, [9, 6], march); const at = tilePoint(plan.x, plan.y, -0.02), crowded = state.units.some((u) => u.faction === 'olundar' && Math.abs(u.x - plan.x) + Math.abs(u.y - plan.y) <= 1); if (!crowded) chip('War plan', at.x, at.y + 44, { ink: '#ffe9cf', paper: 'rgba(120, 26, 18, 0.95)', edge: null, size: 12 }); }
       const route = ironRouteFor(state);
       if (route && route.kind !== 'scout' && !buildType) {
         ring(frame, route.x, route.y, 0.5, GOLD, 2, [6, 5]);

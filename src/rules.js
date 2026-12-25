@@ -4250,8 +4250,8 @@ export function bannerStatus(state) {
 // realm turns its stores into strength once the banners are full.
 export const ARMS_TIERS = [
   { name: 'Tempered arms', cost: { wood: 16, iron: 5, gold: 14 } },
-  { name: 'Sun-forged arms', cost: { wood: 34, iron: 10, gold: 28 } },
-  { name: 'Arms of the First Legion', cost: { wood: 60, iron: 18, gold: 48 } }
+  { name: 'Sun-forged arms', cost: { wood: 34, iron: 18, gold: 28 } },
+  { name: 'Arms of the First Legion', cost: { wood: 60, iron: 40, gold: 48 } }
 ];
 export const ARMS_HP = 4;
 
