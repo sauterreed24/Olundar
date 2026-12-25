@@ -102,10 +102,18 @@ The prototype uses a simple readable model:
 - **Counterblows.** A unit that survives a melee blow strikes back at half its normal damage (at least 1). Ranged attacks from beyond arm's reach are never answered. This makes the order of attacks a decision. Archers soften the line, and infantry finish it, so a wounded scout should not poke a grave knight. The same rule protects a braced Olundaran line when the dead attack it.
 - **Field ranks.** A blow earns 1 experience and a kill earns 2. At 3, 8, and 15 experience a living unit becomes a Veteran, an Elite, and a Legend. Each rank gives +1 attack and +2 max HP and heals the unit a little. Promotions show on the board as a burst and a rank badge, so the player gets attached to the companies that carried the war.
 - **Pincer.** A melee blow lands for +2 when a friend of the attacker stands on the target's exact far side. The dead can do it too, so the shape of the line matters.
+- **Rout.** An Olundaran company that fells a foe gets its march and strike back, once a turn. It makes the order of attacks the heart of a turn: who softens, who finishes, and where the finisher goes next. A company is never nagged about an unused rout.
+- **Arms.** Wood, iron, and gold buy a company +1 attack and +4 health for good, up to three times, while it stands in supply. It gives a rich realm something better to do with stores than raise a crowd.
 - **War arts.** Each Olundaran company has one art that replaces its strike and then rests for a few turns. Arts trade raw damage for position, safety, or tempo. The preview and the result come from the same calculation.
 - **Laurels.** Lasting campaign strengths, chosen one of three. The hand is seeded, so the same campaign deals the same choices, and a declined draft waits instead of vanishing. They reward aggression: first blood, the first razed deadwork, and each fallen captain.
 - **Spoils.** Each dead unit killed by Olundar pays a few grave-goods. Destroying deadwork pays a larger cache. This makes aggression pay for itself instead of being a pure cost.
 - **The enemy turn is shown, not summarized.** Every enemy strike is recorded and replayed in sequence after End Turn, so each wound on the line has a visible cause.
+
+## War banners
+
+Every fighting company flies a banner, and there are seven to begin with. The first Barracks, Archery Yard, Stable, Workshop, and Outpost each add one, and so does each tier of Olundar Prime. Scouts and engineers need none.
+
+Before Round 13 a Standard war was fought with twenty to thirty companies, which meant thirty orders a turn and none that mattered. The cap keeps the army at about a dozen, moves one tile faster than before, and pays for breadth in the city instead of a third identical barracks. Older saves with more companies keep them all, and simply cannot train more until some banners are free.
 
 ## Units
 
@@ -191,9 +199,9 @@ The Deadwalker AI follows a survival-horror strategy pattern:
 
 ### Barrow raids
 
-The map is wide, and the first march often takes twenty turns or more to cross it. Before raids existed, a careful player could play thirty turns without a fight. Barrow raids fill that gap. On difficulty-set turns (6, 11, and 17 on Standard), a small band of grave-dead rises from an old barrow six to nine tiles from Olundar Prime. The site favors ruins, forest, hills, and marsh on the side facing the portal. Each raid is announced a turn early: the barrow is revealed and marked with a "rises next turn" label, and the war clock names it. Later raids add a corpse archer and then a grave knight. The raiders march on the capital and pay spoils when they are killed. This teaches combat, counterblows, and ranks early, when the stakes are low.
+The map is wide, and the first march often takes twenty turns or more to cross it. Before raids existed, a careful player could play thirty turns without a fight. Barrow raids fill that gap. On difficulty-set turns (5, 9, and 13 on Standard), a small band of grave-dead rises from an old barrow six to nine tiles from Olundar Prime. The site favors ruins, forest, hills, and marsh on the side facing the portal. Each raid is announced a turn early: the barrow is revealed and marked with a "rises next turn" label, and the war clock names it. Later raids add a corpse archer and then a grave knight. The raiders march on the capital and pay spoils when they are killed. This teaches combat, counterblows, and ranks early, when the stakes are low.
 
-After those early raids, barrows keep opening near home on a slower beat, from any side (every ten turns from turn 26 on Standard). These bands mix thralls, grave knights, and corpse archers. Their size grows with time but never passes about six for every ten Olundaran companies, so a small realm is not crushed and a large army cannot leave home empty. The council says so when fewer than three companies stand near the walls.
+After those early raids, barrows keep opening near home on a slower beat, from any side (every ten turns from turn 18 on Standard). These bands mix thralls, grave knights, and corpse archers. Their size grows with time but never passes about six for every ten Olundaran companies, so a small realm is not crushed and a large army cannot leave home empty. The council says so when fewer than three companies stand near the walls.
 
 ### Home defense
 
@@ -216,6 +224,12 @@ Marches are designed to be felt, fair, and legible:
 - **Led.** Every march follows a named captain, drawn from its strongest company, with a trait that helps the dead within two tiles or raises more of them. Felling it is worth a laurel, so a march is an opportunity as well as a threat.
 - **Crown-bound.** On Hollow Crown only, marchers gain +2 HP and +1 attack. Bigger waves alone never made that difficulty hard for a skilled player; sturdier ones do.
 - **Difficulty-coherent.** Harder presets start marches earlier, send them more often, and gather menace faster, so Hollow Crown is genuinely more relentless than Chronicle rather than accidentally gentler.
+
+### Vorgath and the Long Night
+
+Vorgath keeps within six tiles of the Bone Portal (three in the Vorgath's Court trial), so the siege of his gate is always the climax. He is bound to what serves him: every deadwork razed and captain felled takes 4 from his full health, down to 18. Holding the valley well therefore shortens the war too. The dead hold at most five works besides the Portal, so ground won stays won.
+
+The **Long Night** falls on turn 110 on Chronicle, 85 on Standard, 80 on Legion, and 70 on Hollow Crown. Every seven turns after that, marches come a turn sooner, up to four marchers larger, and each marcher gains +1 attack and +2 health. At most about thirty marchers are afoot at once, so pressure comes from strength and End Turn stays fast. The clock warns fifteen turns ahead.
 
 ### Recovery and attrition
 
@@ -252,7 +266,8 @@ Before this pass the campaign could not be won with a normal army. Living units 
 Killing Vorgath is the turning point of the war, and it starts a race:
 
 - the surviving dead nearest to Olundar Prime turn on it that night (up to a cap per difficulty)
-- the Bone Portal pours out more marchers every few turns, in growing numbers, until it is broken
+- the Bone Portal pours out more marchers every few turns, in growing numbers
+- the Portal tears itself apart, 4 health a night, so the last act ends in about two weeks of game time whether it is broken or outlasted
 - barrows near home open twice as often
 - no new deadwork rises, and grave-blight withers by one level a turn wherever no surviving deadwork feeds it
 - the war clock reads "The Last March", with the marchers on the road and the turns to the next pour
@@ -263,8 +278,8 @@ Until Round 11 the dead simply gave up when Vorgath fell, which left about twent
 
 A newcomer should always be able to answer "what now?" without being told how to fight. The War Plan (`src/plan.js`) gives the war one goal at a time:
 
-1. **Build the realm:** two farms, an Archery Yard, a mine.
-2. **Raise the host:** enough fit companies to march and still leave three at home (9 on Chronicle, 12 on Standard, 13 on Legion, 14 on Hollow Crown).
+1. **Build the realm:** two farms, an Archery Yard, a mine. Later steps add a hall of each kind for its banner, raise the capital and mines, and re-arm companies when stores stand idle.
+2. **Raise the host:** enough fit companies to march and still leave two at home (6 on Chronicle, 7 on Standard, 8 on Legion and Hollow Crown).
 3. **March** on the nearest deadwork Olundar knows of, or toward the edge of the known land if it knows none.
 4. **Fell Vorgath,** then **break the Bone Portal.** If too few companies are left afield, the plan calls them home first.
 
@@ -273,7 +288,7 @@ Rules it keeps:
 - It reads only what the player can see, and it stores nothing. It fits the board however the player got there, including in old saves.
 - Its button takes exactly the step it names, through the ordinary rules, and one Undo takes it back.
 - Work at home never waits for the campaign, and the march never leaves while the dead are in the valley.
-- It does not fight. Positioning, focus fire, war arts, and counterblows stay with the player, which is why a careful player still wins around turn 70 on Standard, and one who only follows the plan around turn 115 to 135.
+- It does not fight. Positioning, focus fire, war arts, and counterblows stay with the player, which is why a careful player wins around turn 50 to 55 on Standard, and one who only follows the plan around turn 60 to 80.
 
 ## Win and loss
 
@@ -297,12 +312,15 @@ Olundar loses its city or collapses beyond recovery. The current prototype hard-
 
 ## Rendering and device budget
 
-The board must stay smooth on older phones:
+The game shows a real war table, modelled in code with a trimmed copy of three.js (`vendor/`). There are no model or texture files to download: every building and miniature is built from simple shapes in `src/table/`.
 
-- **Two stacked canvases.** Terrain (fog, ground, features, roads, vignette) is painted onto its own canvas underneath the board. It is repainted only when the camera, fog, turn, or works change. Units, overlays, the minimap, and effects draw straight onto the transparent board canvas above it, so a frame never copies a full-screen bitmap. This cut the cost of an idle frame from about 54 ms to 5 ms at 4× CPU throttle.
-- **Idle at 30 fps.** Pennants and selection glow repaint at most every 33 ms, or 66 ms in low-power mode. Walks, strikes, and camera glides still run every frame.
-- **Frame governor.** If a frame repeatedly takes more than 14 ms, the board steps its render resolution down from 2× to 1.5× to 1× CSS pixels and switches to low-power idle.
-- **Motion respects the player.** Camera glides, banners, collapses, falls, and screen shake are skipped under reduced motion.
+- **Ground** is one mesh whose height and colour come from the terrain. It is rebuilt only when the kinds of terrain change. Fog is a parchment layer over it that eases back as land is revealed. Hidden scenery is kept flat and casts no shadow, so nothing leaks through the fog.
+- **Companies and works** are instanced: one draw call for each kind, about 50 to 70 calls in all.
+- **The overlay** (`overlay.js`) is a 2D canvas above the table for labels, health, forecasts, routes, and the minimap. It reads the state and never changes it.
+- **Portraits** in the panels are pictures of the same models, taken once and kept.
+- **Quality adapts.** If frames lag, the table lowers its resolution, then drops shadows. It redraws 30 times a second at rest, slower after twenty seconds without input, and not at all under reduced motion.
+- **Fallback.** Without WebGL, or with `?board=flat`, the older flat board in `src/play/board.js` takes over. `?quality=low` asks for the light table, which the browser tests use.
+- **Look:** dark walnut and bronze panels around a bright table, Marcellus for headings and Alegreya Sans for text.
 
 ## Quality gate philosophy
 

@@ -5653,7 +5653,7 @@ function olundarFieldArmy(state) {
 // The Long Night: a war left unfinished gets worse. From `dusk` on, the marches come faster
 // and one stronger every few turns, with no upper bound.
 export function longNightLevel(state, config = marchConfigFor(state)) {
-  return config.dusk && state.turn >= config.dusk ? 1 + Math.floor((state.turn - config.dusk) / 5) : 0;
+  return config.dusk && state.turn >= config.dusk ? 1 + Math.floor((state.turn - config.dusk) / 7) : 0;
 }
 
 function marchSizeFor(state, config, camp) {
@@ -6172,12 +6172,13 @@ function aiAttackPriorityScore(target, options = {}) {
   return score;
 }
 
-// The living houses march two tiles a turn, and stop short to strike what they meet.
+// A house sworn by Survival Pact marches two tiles a turn, and stops short to strike what it
+// meets. The others keep their old, wary pace.
 function aiMoveToward(state, unit, tx, ty) {
   if (unit.pinned) return;
   const def = getUnitDef(unit);
   let budget = def.move;
-  const paces = unit.faction === 'dead' ? 1 : 2;
+  const paces = state.factions.olundar?.pacts?.[unit.faction] ? 2 : 1;
   for (let pace = 0; pace < paces; pace += 1) {
     if (pace && (manhattan(unit.x, unit.y, tx, ty) <= 1 || hasFoeInReach(state, unit, def.range))) return;
     const here = manhattan(unit.x, unit.y, tx, ty);

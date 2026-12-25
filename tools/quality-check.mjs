@@ -3044,7 +3044,7 @@ check('Banners, rout, arms, a waning Crown, and the Long Night keep wars short a
   night.turn = dusk - 1;
   assert(getDeadwalkerCampaign(night).longNight === 0, 'Night has not fallen yet.');
   night.turn = dusk + 20;
-  assert(getDeadwalkerCampaign(night).longNight >= 4, 'The Long Night should deepen.');
+  assert(getDeadwalkerCampaign(night).longNight >= 3, 'The Long Night should deepen.');
 
   // With Vorgath dead the Portal crumbles, so the last act ends even if nobody marches.
   const last = createGame({ scenarioId: 'founding', difficultyId: 'chronicle', seed: 'quality-crumble' });

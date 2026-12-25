@@ -4,7 +4,7 @@
     "name": "Founding of Olundar",
     "seed": "Olundar-Founding",
     "difficultyId": "standard",
-    "text": "Balanced start with the capital, a scout, an engineer, and enough time to choose your first frontier.",
+    "text": "Balanced start with the capital, a scout, two engineers, and enough time to choose your first frontier.",
     "victoryConditions": [
       {
         "id": "foundingPortal",

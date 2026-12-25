@@ -74,7 +74,7 @@
       "menacePerTurn": 1,
       "captainHp": 4,
       "captainAttack": 1,
-      "dusk": 80
+      "dusk": 85
     },
     "raids": {
       "turns": [
@@ -126,7 +126,7 @@
       "menacePerTurn": 2,
       "captainHp": 6,
       "captainAttack": 1,
-      "dusk": 74
+      "dusk": 80
     },
     "raids": {
       "turns": [

@@ -15,23 +15,28 @@ The deployment workflow runs `npm run quality:check` before publishing, then upl
 ## What is playable now
 
 - Turn-based movement, attacking, training, construction, economy, diplomacy, and enemy AI.
+- **War banners:** every fighting company needs one. You start with seven, and each new kind of hall and each tier of the capital adds one, so an army is a dozen companies you know by name rather than a crowd.
+- **Rout:** a company that fells a foe may march and strike once more that turn. Soften the line, finish it, and roll it up.
+- **Arms:** spend wood, iron, and gold to re-arm a company for good, up to three times.
+- **The Crown wanes:** Vorgath waits near the Bone Portal and grows weaker with every deadwork you raze and captain you fell.
+- **The Long Night:** from a set turn (85 on Standard) each march is stronger than the last, so an unfinished war gets worse.
 - **Laurels:** first blood, the first razed deadwork, and every march captain you fell let you choose one of three lasting strengths. Fifteen laurels across three schools make each campaign grow differently.
 - **March captains:** each march follows a named captain with a trait that strengthens the dead around it. Break the captain and the wave weakens.
 - **Pincers and war arts:** a melee blow lands for +2 when a friend stands on the foe's far side, and every company knows one war art (Shield Bash, Set Spears, Pinning Volley, Strike and Wheel, Firepot, Mend Works, Mark Quarry). Previews show exactly what will happen.
 - **Standing orders:** send a company, or the whole army, across several turns; let scouts explore; post sentries. They stop and ask for you when a foe draws near.
 - **Opening coach:** short tips in the dock lead a first campaign through its opening turns, and can be hidden.
 - **The March of the Hollow Crown:** the Deadwalkers gather menace and periodically dispatch escalating, telegraphed marches directed at Olundar Prime, conscripting their eastern horde and reinforcing from the nearest deadwork so ignoring the war is fatal and harder difficulties bite sooner.
-- **Barrow raids:** small bands of grave-dead claw out of old barrows a few tiles from Olundar Prime in the opening turns (turn 6 on Standard). Each raid is announced a turn ahead, and its barrow is marked on the map, so the first fights come long before the main march.
+- **Barrow raids:** small bands of grave-dead claw out of old barrows a few tiles from Olundar Prime in the opening turns (turn 5 on Standard). Each raid is announced a turn ahead, and its barrow is marked on the map, so the first fights come long before the main march.
 - **Every company can take one step:** a unit can always move one tile onto passable ground by spending its whole move. Before, blight (3 movement for the living) and marsh (3) were closed to every 2-move unit, so infantry, archers, and onagers could never reach the portal.
 - **War plan:** once the opening is done, a card in the dock and the Council names one goal, from building the realm to breaking the Bone Portal. It shows how far along you are, rings the target on the board, and has a button that takes the next step. You still do the fighting.
-- **The Last March:** killing Vorgath opens the Bone Portal to attack, but it also sets the horde loose. The surviving dead turn on Olundar Prime, and the Portal pours out more on a steady beat until you break it. The war clock counts both. No new deadwork rises, and grave-blight withers wherever none still feeds it.
+- **The Last March:** killing Vorgath opens the Bone Portal to attack, but it also sets the horde loose. The surviving dead turn on Olundar Prime, and the Portal pours out more while it tears itself apart. Break it, or hold Olundar Prime until it is gone. The war clock counts the nights left. No new deadwork rises, and grave-blight withers wherever none still feeds it.
 - **Home fights back:** Olundar Prime and every finished watchtower shoot the nearest dead each night. Select one, or place a tower, to see the ground it covers.
 - **A reason to leave a guard:** after the early raids, barrows keep opening near home, and larger armies wake larger bands.
 - **The gates hold once:** the first blow that would take Olundar Prime leaves it standing at 15 HP and arms two levies, so you get one turn to answer.
 - **Pacts keep the road:** the living houses let marches pass, and only a house sworn to you by Survival Pact fights them.
 - **March waves:** each march gathers at a rally point on the road about nine tiles from Olundar Prime. When most of it has arrived, or after eighteen turns, it surges on the capital together. A red standard marks the rally point with a "gathers 3/5" count, and the war clock tracks it, so you can break a wave before it masses. A large standing army draws a larger march, and a wall of archers draws armored grave knights. Far from the capital, the marching dead cover an extra tile a turn.
 - **Battlefield motion:** the camera glides to the next unit or event instead of cutting. Each turn opens on a banner that names the night's main event. Struck units topple into dust. Razed buildings sink and crumble. Heavy blows shake the board. All of it is off under reduced motion.
-- **Light on old devices:** terrain is drawn on its own canvas and repainted only when the view changes, so a normal frame never copies a full-screen bitmap. Idle flourishes run at 30 frames a second. A frame governor lowers render resolution on devices that can't keep up.
+- **A 3D war table:** the valley is a modelled table seen from above: sculpted ground, water, forests, a parchment fog that rolls back as you scout, and a miniature for every company and building. Labels, health bars, routes, and forecasts are drawn over it. The picture steps itself down on devices that cannot keep up, slows when nobody touches it, and falls back to the older flat board where WebGL is missing (or with `?board=flat`).
 - **March, then strike:** a fighting company that moves into reach of a foe keeps its attack for that turn, so you can close and hit instead of handing the enemy a free blow. Each unit moves once per turn. Engineers still spend their order when they move.
 - **Cavalry charge:** Equite Cavalry that ride 2 or more tiles before striking hit for +2. Spears still punish them.
 - **Counterblows:** a defender that survives a melee blow strikes back at half strength. Archers and onagers firing from beyond arm's reach are safe. The attack preview shows the blow you will take back, and whether it would kill your unit.
@@ -86,14 +91,14 @@ Browsers that support installation will expose an **Install** button after the a
 
 ## Controls
 
-The campaign opens on a square tactical board. Terrain is drawn once and reused, so hovering does not rebuild the map. The dock on the right is the only command panel.
+The campaign opens on a 3D table of square tiles. Your companies stand along the near edge, orders are in the panel on the right (at the bottom on a phone), and **End turn** sits below it.
 
-- Click one of your units. Gold tiles are the legal moves. Click a gold tile to move.
-- Move a soldier next to a foe, then click the red bracket to strike in the same turn. Fortify instead to end its order.
+- Click one of your units. Pale gold squares are the legal moves. Click one to move. Orange ground is in enemy reach.
+- Move a soldier next to a foe, then click its red square to strike in the same turn. Fortify instead to end its order.
 - Click an enemy outlined in red to attack. The preview shows the damage you deal and any counterblow you will take back. Soften the line with archers, then finish with infantry.
 - Watch for a green barrow marked "rises next turn". Grave-dead come out of it and march on the capital. Kill them for spoils and experience.
-- Click a city or camp to train. An engineer can place a building, then click a green outline.
-- Click known ground beyond the gold tiles to march there over several turns. Hold `Shift` to send the whole army. On touch, the first tap shows the route and the second sets out.
+- Click a city or camp to train. An engineer can place a building, then click a green square.
+- Click known ground beyond the gold squares to march there over several turns. Hold `Shift` to send the whole army. On touch, the first tap shows the route and the second sets out.
 - Press `G` to stand sentry and `X` to explore. The unit card has the same buttons, and **Cancel standing order**.
 - Use a war art from its strip on the unit card, or press **Aim on the map** and pick a foe.
 - When a laurel waits, choose it from the draft, or decide later from the dock or the Council.
@@ -167,7 +172,9 @@ olundar_game/
     saveTransfer.js  # exported JSON save import helpers
     settings.js      # player comfort settings and map-scale presets
     style.css
-    play/            # the shipped page: board.js, main.js, panels.js, play.css
+    play/            # the shipped page: main.js, panels.js, play.css, and the flat fallback board.js
+    table/           # the 3D table: ground, scenery, buildings, figures, overlay, portraits
+  vendor/            # three.js and the two typefaces, with licences
   data/              # units, buildings, difficulty, warcraft (laurels, arts, captains)
   eval/              # bot evaluator and real-browser playthrough
   tools/
