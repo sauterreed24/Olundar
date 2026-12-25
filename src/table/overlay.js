@@ -12,6 +12,8 @@ import {
 const SANS = '"Alegreya Sans", "Segoe UI", system-ui, sans-serif';
 const INK = '#2b1a10', IVORY = '#fbf3df', GOLD = '#f2c14e';
 const CHART = { plains: '#a3b45c', forest: '#5d7d3f', hills: '#b7a566', mountains: '#8a8177', river: '#3f8290', marsh: '#6f7f49', ruins: '#c0b48c', blight: '#4b3f4d' };
+// How tall a company stands on its base, in tiles.
+export const tallOf = (unit) => ({ lichBoss: 1.12, cavalry: 0.72, graveKnight: 0.62, scout: 0.7 }[unit.type] || 0.54);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 export function createOverlay(canvas) {
@@ -62,7 +64,7 @@ export function createOverlay(canvas) {
   function companyMark(state, unit, frame, { selected, hovered, target, loss }) {
     const actor = frame.actors.get(unit.id);
     if (!actor?.at) return;
-    const tall = { lichBoss: 1.12, cavalry: 0.72, graveKnight: 0.62, scout: 0.7 }[unit.type] || 0.54;
+    const tall = tallOf(unit);
     const at = frame.project(actor.at.x, actor.at.y + tall + (unit.captain ? 0.12 : 0), actor.at.z);
     const mine = unit.faction === 'olundar';
     const hp = clamp(actor.hp, 0, unit.maxHp), damaged = hp < unit.maxHp;
@@ -111,7 +113,8 @@ export function createOverlay(canvas) {
   // ---- The chart ------------------------------------------------------------------------
   function drawChart(state, options, frame) {
     const { w, h } = frame.size();
-    box.shown = w > 620 || h > 700;
+    box.shown = h > 500 ? w > 620 || h > 700 : false;
+    if (!box.shown) return;
     const across = w < 620 ? 118 : clamp(w * 0.15, 150, 216);
     box.scale = across / MAP_WIDTH; box.w = across; box.h = MAP_HEIGHT * box.scale;
     box.x = w < 620 ? w - box.w - 12 : 16; box.y = w < 620 ? frame.insets.top + 12 : h - box.h - 16 - (frame.insets.chartLift || 0);

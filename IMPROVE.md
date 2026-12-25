@@ -12,7 +12,7 @@ The Deadwalkers then march, raid, and spread blight. Barrow raids start around
 turn 5 on Standard. A Standard win takes about 45–65 turns.
 
 **Run it:** `npm ci && npm start`, then open http://localhost:4173.
-**Gate:** `npm run quality:check`, under a minute and 86 checks. It must pass before any commit.
+**Gate:** `npm run quality:check`, under a minute and 87 checks. It must pass before any commit.
 **Evaluator:** `node eval/run.mjs` plays tuning seeds and prints the scorecard.
 Add `--quick` for the 5 scorecard pairs (~50 s at n=10), `--set hold` for held-out seeds,
 `--n 20` for more seeds, and `--trials court,raiders,coffers` to measure open Trials.
@@ -71,7 +71,7 @@ Add `--quick` for the 5 scorecard pairs (~50 s at n=10), `--set hold` for held-o
 | Advice wins wars: guided novice win rate | ≥ 25% | – | – | – | – | – | 90 / 75% ✅ | 75 / 70% ✅ |
 | Advice is safe: guided novice loss rate | ≤ 20% | – | – | – | – | – | 5 / 10% ✅ | 10 / 10% ✅ |
 | Responsiveness: worst End Turn in Node | ≤ 60 ms | 1409 / 3406 ms | 43.0 / 38.4 ms ✅ | 43.0 / 38.4 ms ✅ (`56.7 ms` solo `--quick --n 10`) | 22.7 / 21.6 ms ✅ | 34.8 / 40.7 ms ✅ | 48.2 / 44.5 ms ✅ (now counts standing orders; two runs at once) | 46 / 85 ms ❌ for clumsy long wars with four runs at once; skilled 32 / 23 ms ✅ |
-| Desktop 1280px & phone layout + touch/autosave/goals/guide/mixer/Locate/Trials UI (Chromium suites + `quality:check`) | all pass | dialogs unclickable; 4/8 phone, 6/8 desktop | 13/13 ✅ (70/70 quality checks) | **13/13 ✅** (71/71 quality checks; rich building cards + enemy/Portal inspect, unitCard quick-strike with counterblow + fatal confirm, Siege Ops & Diplomacy Locate with ping, Weekly Challenge score export + Trial lock, `?` Guide & Audio Mixer + fixed music bus routing) | 14/14 ✅ (78/78 quality checks) | 14/14 ✅ (82/82 quality checks) | 15/15 ✅ (85/85 quality checks) | 15/15 ✅ (86/86 quality checks) |
+| Desktop 1280px & phone layout + touch/autosave/goals/guide/mixer/Locate/Trials UI (Chromium suites + `quality:check`) | all pass | dialogs unclickable; 4/8 phone, 6/8 desktop | 13/13 ✅ (70/70 quality checks) | **13/13 ✅** (71/71 quality checks; rich building cards + enemy/Portal inspect, unitCard quick-strike with counterblow + fatal confirm, Siege Ops & Diplomacy Locate with ping, Weekly Challenge score export + Trial lock, `?` Guide & Audio Mixer + fixed music bus routing) | 14/14 ✅ (78/78 quality checks) | 14/14 ✅ (82/82 quality checks) | 15/15 ✅ (85/85 quality checks) | 15/15 ✅ (87/87 quality checks) |
 
 Round 13 changed the core rules (banners, rout, arms, the Long Night), so its column is a new baseline, not a like-for-like step. Its target win turn moved to 40–80 on purpose: shorter wars were the goal. Beginners who ignore every hint still mostly run out the 150-turn limit instead of losing.
 
@@ -321,6 +321,15 @@ Feedback was blunt: the look and the play were both poor. This round replaced th
 6. Units march further, works rise faster, and the second engineer is there from turn one.
 
 **Rejected after measuring:** harder-hitting dead (nothing but stalemates), much larger marches (the same, and slow), and living houses that all march two tiles a turn (they wandered into marches and took Hollow Crown from 75% to 15%; now only a sworn house does).
+
+**Independent review:** thirteen findings. All are fixed but one, which a late rule change had already settled (hostile houses outrunning the danger zone). Check #87 guards the rule fixes:
+- A war won by the Portal's collapse could turn into a loss later the same night.
+- A phone on its side had no visible map. It now has its own layout.
+- Hidden enemies were seen walking on unexplored ground during the enemy turn, and were counted in the message.
+- Clicking a figure's chest picked the tile behind it.
+- A graphics failure at start left an empty page instead of the flat board.
+- In the Vorgath's Court trial, archers could kill him without an answer.
+- Volley Drill counted a rout after a march as standing still, and a firepot's second kill gave no rout.
 
 **Lesson (confirmed):** rerun the full bot matrix after the last tuning edit. Three small late edits each looked harmless at n=8 and together broke Hollow Crown.
 

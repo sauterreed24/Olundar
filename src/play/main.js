@@ -51,6 +51,7 @@ import {
   ARMS_HP,
   ARMS_TIERS,
   armsOf,
+  attackOf,
   armsOffer,
   BASE_BANNERS,
   bannerStatus,
@@ -119,7 +120,17 @@ const resourcesEl = document.querySelector('#resources');
 const turnEl = document.querySelector('#turnLabel');
 const modal = document.querySelector('#modal');
 const flat = new URLSearchParams(window.location.search).get('board') === 'flat';
-const board = !flat && tableAvailable() ? createTable(canvas) : createBoard(canvas);
+const board = (() => {
+  if (!flat && tableAvailable()) {
+    try {
+      return createTable(canvas);
+    } catch (error) {
+      console.warn('The 3D table could not start, so the flat board is used.', error);
+      document.querySelector('.board-terrain')?.remove();
+    }
+  }
+  return createBoard(canvas);
+})();
 if (board.pointOfTile) window.olundarTable = { pointOfTile: board.pointOfTile, quality: board.quality };
 
 const initialTrials = typeof window !== 'undefined' ? trialsFromSearch(window.location.search) : [];
@@ -943,7 +954,7 @@ function unitCard(unit) {
       <ul class="stats">
         <li><b>${unit.hp}/${unit.maxHp}</b><span>Health</span></li>
         <li><b>${mine ? effectiveMoveRange(state, unit) : def.move}</b><span>Move</span></li>
-        <li><b>${def.attack + unitRank(unit).attack + armsOf(unit) + (unit.bound || 0) + (unit.captain?.attack || 0) + (mine && getCofferOrderStatus(state).activeLabel ? 2 : 0)}</b><span>Attack</span></li>
+        <li><b>${attackOf(unit) + (mine && getCofferOrderStatus(state).activeLabel ? 2 : 0)}</b><span>Attack</span></li>
         <li><b>${def.range}</b><span>Range</span></li>
       </ul>
       <div class="bar"><span style="width:${Math.round(100 * unit.hp / unit.maxHp)}%"></span></div>
@@ -2363,6 +2374,8 @@ function playEnemyMarch(before, events = []) {
     if (!prev || (prev.x === unit.x && prev.y === unit.y)) continue;
     const ours = unit.faction === 'olundar';
     const path = ours ? legPath(prev, unit) : marchPath(prev, unit);
+    // What the fog hides stays hidden: no walk, no route, and no count of it.
+    if (!ours && !path.some((spot) => isVisible(state, spot.x, spot.y))) continue;
     const duration = Math.min(1100, 200 + path.length * 80);
     board.play({ kind: 'walk', unitId: unit.id, path, duration });
     if (isVisible(state, unit.x, unit.y) || isVisible(state, prev.x, prev.y)) walkEnd = Math.max(walkEnd, duration);
@@ -2374,6 +2387,7 @@ function playEnemyMarch(before, events = []) {
     // Fall where the blow landed: the unit may have moved before it was struck.
     const death = deaths.get(prev.id);
     const delay = death?.at || 0;
+    if (prev.faction !== 'olundar' && !isVisible(state, death?.x ?? prev.x, death?.y ?? prev.y)) continue;
     board.play({ kind: 'fall', type: prev.type, faction: prev.faction, x: death?.x ?? prev.x, y: death?.y ?? prev.y, duration: 680, delay, ghost: delay > 0 });
   }
   return visibleMarchAnchor(state, moves);
@@ -2458,7 +2472,7 @@ function turnBanner(events) {
   } else if (captain) {
     subtitle = `${captain.name} falls. A laurel is won`;
     tone = 'good';
-  } else if (state.turn - 1 === getDeadwalkerCampaign(state).dusk || state.turn === getDeadwalkerCampaign(state).dusk) {
+  } else if (state.turn === getDeadwalkerCampaign(state).dusk && !state.flags.bossSlain) {
     subtitle = 'The Long Night begins. Every march will be stronger than the last';
     tone = 'danger';
   } else if (surge) {
@@ -2597,7 +2611,7 @@ function requestEndTurn() {
   getCommandHistory().clear();
   const marched = state.units.filter((unit) => {
     const prev = before.find((item) => item.id === unit.id);
-    return unit.faction !== 'olundar' && prev && (prev.x !== unit.x || prev.y !== unit.y);
+    return unit.faction !== 'olundar' && prev && (prev.x !== unit.x || prev.y !== unit.y) && (isVisible(state, unit.x, unit.y) || isVisible(state, prev.x, prev.y));
   }).length;
   const harvest = harvestLine(beforeStores);
   const arrival = arrivalLine(arrived);
@@ -2912,9 +2926,10 @@ function fitTable() {
   const area = canvas.getBoundingClientRect();
   if (document.body.classList.contains('titled')) { board.setInsets({ left: area.width > 700 ? area.width * 0.42 : 0, right: 0, top: 0, bottom: area.width > 700 ? 0 : area.height * 0.45 }); return; }
   const box = (selector) => document.querySelector(selector).getBoundingClientRect();
-  const narrow = area.width <= 860, bar = box('.bar');
+  // Tall phones carry the orders below the table; everything else carries them on the right.
+  const narrow = box('#dock').left <= area.left + 1, bar = box('.bar');
   if (narrow) board.setInsets({ left: 0, right: 0, top: bar.bottom - area.top, bottom: Math.max(0, area.bottom - box('.ranks').top) });
-  else board.setInsets({ left: 0, right: area.right - box('#dock').left, top: bar.bottom - area.top, bottom: 96 });
+  else board.setInsets({ left: 0, right: area.right - box('#dock').left, top: bar.bottom - area.top, bottom: area.height <= 500 ? 62 : 96 });
 }
 
 function closeModal() {
@@ -3056,7 +3071,7 @@ function openGuide() {
         <p class="guide-keys"><b>The Long Night:</b> it falls on turn ${getDeadwalkerCampaign(state).dusk}. After that each march is stronger than the last, so finish the war before it wears you down.</p>
         <p class="guide-keys"><b>Pincer:</b> a melee blow lands for +2 when a friend stands on the foe's far side. The dead can do it to you.</p>
         <p class="guide-keys"><b>War arts:</b> every company knows one. It takes the place of a strike and then needs a few turns to recover.</p>
-        <p class="guide-keys"><b>Captains:</b> each march follows a named captain under a red crown who strengthens the dead around it. Fell it and you choose a laurel, a strength that lasts the campaign.</p>
+        <p class="guide-keys"><b>Captains:</b> each march follows a named captain under a dark red standard who strengthens the dead around it. Fell it and you choose a laurel, a strength that lasts the campaign.</p>
         <p class="guide-keys"><b>Marches:</b> the living houses let them pass. A house with a Survival Pact fights them on the road.</p>
         <p class="guide-keys"><b>Home:</b> Olundar Prime and each finished Watchtower shoot the nearest dead every night. Barrows keep opening near home, and larger armies wake larger bands, so leave a guard behind.</p>
         <p class="guide-keys"><b>The gates:</b> once in a campaign, a blow that would take Olundar Prime leaves it standing and arms two levies.</p>

@@ -376,8 +376,13 @@ button small { font-weight: 400; opacity: 0.85; }
   .bar-actions button { padding-inline: 0.35rem; }
 }
 
+@media (min-width: 861px) and (max-width: 1040px) {
+  .resources .res { padding-inline: 0.24rem; }
+  .resources .res small { display: none; }
+}
+
 /* ---- Phones: the table above, orders within reach of the thumb ---------------------------------- */
-@media (max-width: 860px) {
+@media (max-width: 860px) and (min-height: 501px), (max-width: 560px) {
   :root { --gap: 8px; --sheet: clamp(220px, 34dvh, 330px); }
   .flat .map-frame { inset: 84px 0 calc(var(--sheet) + 60px) 0; }
   .bar { flex-wrap: wrap; gap: 2px 8px; min-height: 0; padding: 4px 8px 5px; }
@@ -421,6 +426,46 @@ button small { font-weight: 400; opacity: 0.85; }
   .title-actions, .title-hint { max-width: none; }
   .title-tag { margin-top: 0.7rem; font-size: 1.25rem; }
   .title-actions { margin-top: 1.2rem; }
+}
+
+/* ---- A phone on its side: the table on the left, orders down the right ------------------------- */
+@media (max-height: 500px) and (min-width: 561px) {
+  :root { --gap: 8px; --panel: clamp(232px, 31vw, 290px); --chart: 0px; }
+  .bar { min-height: 34px; padding: 2px var(--gap); gap: 0.4rem; }
+  .bar-actions button { padding: 0.25rem 0.34rem; font-size: 0.95rem; }
+  .bar-actions #audioTop, .season span, .resources em, .resources .res small, .glance { display: none; }
+  .season strong { font-size: 1.05rem; }
+  .resources .res { padding: 1px 0.26rem; gap: 0.2rem; }
+  .resources svg { width: 16px; height: 16px; }
+  .resources b { font-size: 0.95rem; }
+  .flat .map-frame { inset: 38px calc(var(--panel) + var(--gap)) 0 0; }
+  .map-controls { top: 44px; bottom: auto; flex-direction: column; }
+  .ranks { left: 0; right: calc(var(--panel) + var(--gap)); bottom: 2px; }
+  .company { padding: 4px 6px; gap: 4px; }
+  .company button { width: 48px; height: 52px; }
+  .company button.coming { width: 40px; height: 44px; }
+  .banners { min-width: 44px; padding: 0 2px; }
+  .dock { top: 38px; right: 0; bottom: 50px; max-height: none; border-width: 0 0 0 1px; border-radius: 0; }
+  .turn-block { right: 0; bottom: 0; height: 50px; padding: 5px var(--gap); background: var(--walnut-deep); }
+  .turn-block button { min-height: 0; padding: 0.2rem 0.4rem; }
+  #nextUnit { font-size: 0.95rem; line-height: 1.05; }
+  #endTurn { font-size: 1.3rem; }
+  .unit-head { grid-template-columns: 54px minmax(0, 1fr); }
+  .unit-head .portrait-plate { width: 54px; height: 54px; }
+  .table-banner { top: 16%; padding: 0.35rem 0.8rem 0.5rem; }
+  .table-banner strong { font-size: 1.5rem; }
+  .toast { bottom: 74px; left: calc((100% - var(--panel)) / 2); max-width: calc(100% - var(--panel) - 24px); }
+  .title-card { padding-block: 10px; }
+  .title-card h1 { font-size: 3rem; }
+  .title-actions { margin-top: 0.8rem; }
+}
+
+@media (max-height: 500px) and (min-width: 561px) and (max-width: 760px) {
+  .resources .res { padding-inline: 0.14rem; gap: 0.14rem; }
+  .resources svg { width: 13px; height: 13px; }
+  .resources b { font-size: 0.86rem; }
+  .season strong { font-size: 0.95rem; }
+  .bar-actions button { padding-inline: 0.22rem; font-size: 0.88rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -38,6 +38,8 @@ import {
   endTurn,
   findPath,
   forecastBuildingAttack,
+  attackOf,
+  canEnter,
   forecastUnitAttack,
   getCampaignRecap,
   getChallengeLeaderboardExport,
@@ -3056,6 +3058,58 @@ check('Banners, rout, arms, a waning Crown, and the Long Night keep wars short a
   assert(last.flags.bossSlain && nights > 0, 'The Portal should be counting down.');
   for (let i = 0; i <= nights + 1 && last.status === 'playing'; i += 1) endTurn(last);
   assert(last.status === 'won', `Outlasting the Portal should win the war, saw ${last.status} with ${portalNightsLeft(last)} nights left.`);
+});
+
+check('A won war stays won, and Round 13 rules hold at their edges', () => {
+  // The Portal goes in the night while a grave knight stands over a dying capital.
+  const last = proving();
+  const portal = last.state.buildings.find((b) => b.type === 'portal') || addBuilding(last.state, 'portal', 'dead', last.city.x + 20, last.city.y, { complete: true });
+  last.state.units = last.state.units.filter((u) => u.type !== 'lichBoss');
+  last.state.flags.bossSlain = true;
+  last.state.flags.gatesHeld = true;
+  addUnit(last.state, 'graveKnight', 'dead', last.city.x + 1, last.city.y).march = true;
+  last.city.hp = 400;
+  endTurn(last.state);
+  const promised = portalNightsLeft(last.state);
+  assert(last.state.messages.some((m) => String(m.text || m).includes(`${promised} nights and it is gone`)), 'The Last March should promise the same nights the clock shows.');
+  last.city.hp = 1;
+  portal.hp = 1;
+  endTurn(last.state);
+  assert(last.state.status === 'won' && last.city.hp === 1, `The war ends with the Portal, saw ${last.state.status}.`);
+
+  // Volley Drill rewards archers who held their ground, not a rout after a march.
+  const drill = proving();
+  drill.state.laurels = { ...(drill.state.laurels || {}), owned: ['volleyDrill'] };
+  const bow = drill.place('archer', 'olundar', 0);
+  const knight = drill.place('graveKnight', 'dead', 2);
+  const still = forecastUnitAttack(drill.state, bow.id, knight.id).damage;
+  bow.moved = true;
+  const marched = forecastUnitAttack(drill.state, bow.id, knight.id).damage;
+  const thrall = drill.place('boneThrall', 'dead', 0, 2);
+  thrall.hp = 1;
+  assert(attackUnit(drill.state, bow.id, thrall.id).rout, 'The archer should rout the thrall.');
+  assert(still === marched + 2 && forecastUnitAttack(drill.state, bow.id, knight.id).damage === marched, 'A rout must not count as standing still.');
+
+  // The card, the hover text, and the blow agree on a bound marcher's attack.
+  const plain = attackOf(knight);
+  knight.bound = 3;
+  assert(attackOf(knight) === plain + 3, 'What binds a marcher shows in its attack.');
+
+  // In the tight court Vorgath answers archers who stand just outside it.
+  const court = createGame({ scenarioId: 'founding', difficultyId: 'standard', seed: 'quality-court', trials: ['court'] });
+  const lord = court.units.find((u) => u.type === 'lichBoss');
+  const gate = court.buildings.find((b) => b.type === 'portal');
+  const spot = [];
+  for (let y = 0; y < MAP_HEIGHT; y += 1) for (let x = 0; x < MAP_WIDTH; x += 1) {
+    const toGate = Math.abs(x - gate.x) + Math.abs(y - gate.y);
+    if (toGate === 4 && Math.abs(x - lord.x) + Math.abs(y - lord.y) === 3 && canEnter(court, { id: 'probe', type: 'archer', faction: 'olundar', x, y }, x, y)) spot.push({ x, y });
+  }
+  assert(spot.length, 'The court needs an open shooting spot.');
+  court.units = [lord];
+  const shooter = addUnit(court, 'archer', 'olundar', spot[0].x, spot[0].y);
+  shooter.hp = shooter.maxHp = 200;
+  for (let i = 0; i < 5; i += 1) { endTurn(court); court.units = court.units.filter((u) => u === lord || u === shooter); }
+  assert(shooter.hp < 200, 'Vorgath must strike back at an archer outside his court.');
 });
 
 for (const { name, fn } of checks) {

@@ -7,6 +7,7 @@
 import { BUILDING_TYPES, CAPTAIN_TRAITS, FACTIONS, MAP_HEIGHT, MAP_WIDTH, TERRAIN, UNIT_TYPES } from '../content.js';
 import { inBounds, neighbors4 } from '../map.js';
 import {
+  attackOf,
   canBuildOn,
   canEnter,
   effectiveMoveRange,
@@ -3833,9 +3834,9 @@ export function hoverSummary(state, tile, field) {
       parts.push(`${unit.name} · seat ${seat}`);
     } else {
       const def = UNIT_TYPES[unit.type];
-      const atk = def ? def.attack + unitRank(unit).attack : 0;
+      const atk = def ? attackOf(unit) : 0;
       const rng = def && def.range > 1 ? ` · rng ${def.range}` : '';
-      parts.push(`${unit.name} (${unit.hp}/${unit.maxHp} HP · atk ${atk + (unit.captain?.attack || 0)}${rng})`);
+      parts.push(`${unit.name} (${unit.hp}/${unit.maxHp} HP · atk ${atk}${rng})`);
       const trait = CAPTAIN_TRAITS[unit.captain?.trait];
       if (trait) parts.push(`march captain, ${trait.name}: ${trait.text} Fell it for a laurel`);
       if (unit.pinned) parts.push('pinned');

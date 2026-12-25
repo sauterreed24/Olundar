@@ -72,7 +72,7 @@ export function laurelBanner(state) {
 export function laurelCard(state) {
   const owned = ownedLaurels(state);
   const slain = state.laurels?.captainsSlain || 0;
-  const how = 'Win one at first blood, for the first deadwork you raze, and for every march captain you fell. Captains wear a red crown on the map.';
+  const how = 'Win one at first blood, for the first deadwork you raze, and for every march captain you fell. Captains march under a dark red standard.';
   return `
     <section class="card" id="laurels">
       <h2>Laurels <small class="muted">(${owned.length}/${Object.keys(LAURELS).length})</small></h2>

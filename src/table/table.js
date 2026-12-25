@@ -14,7 +14,7 @@ import { buildingGeometry, scaffoldGeometry } from './buildings.js';
 import { baseGeometry, captainStandard, figureGeometry, pivotFor, ranksFor, rimGeometry } from './figures.js';
 import { groundMeshes, marks, pointerTile } from './ground.js';
 import { model, modelMaterial, shared } from './kit.js';
-import { createOverlay } from './overlay.js';
+import { createOverlay, tallOf } from './overlay.js';
 import { buildRoads, buildScenery } from './scenery.js';
 
 const CLOTH = { olundar: '#a92420', dawn: '#3b6fc4', veyr: '#7d47ad', mire: '#3f8a4a', dead: '#3b2f49' };
@@ -162,10 +162,27 @@ export function createTable(canvas) {
   }
   function tileAtPoint(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
-    const point = groundPoint(clientX - rect.left, clientY - rect.top);
-    if (!point) return null;
-    const x = Math.floor(point.x), y = Math.floor(point.z);
-    return inBounds(x, y) ? { x, y } : null;
+    const px = clientX - rect.left, py = clientY - rect.top;
+    const point = groundPoint(px, py);
+    const x = point ? Math.floor(point.x) : -1, y = point ? Math.floor(point.z) : -1;
+    const ground = inBounds(x, y) ? { x, y } : null;
+    return bodyAtPoint(px, py, ground) || ground;
+  }
+  // Miniatures stand taller than their tile, so a click on a chest means that company, not
+  // the ground behind it. Lit ground still wins over your own companies.
+  function bodyAtPoint(px, py, ground) {
+    if (!state) return null;
+    const lit = ground && view.field.has(`${ground.x},${ground.y}`);
+    let best = null;
+    for (const unit of state.units) {
+      const at = actors.get(unit.id)?.at;
+      if (!at || !isVisible(state, unit.x, unit.y) || (lit && !isEnemy(state, 'olundar', unit.faction))) continue;
+      const foot = project(at.x, at.y, at.z), head = project(at.x, at.y + tallOf(unit) * 0.86, at.z);
+      const half = Math.abs(project(at.x + 0.27, at.y, at.z).x - foot.x);
+      if (foot.behind || Math.abs(px - foot.x) > half || py > foot.y || py < head.y) continue;
+      if (!best || at.z > best.z) best = { x: unit.x, y: unit.y, z: at.z };
+    }
+    return best && { x: best.x, y: best.y };
   }
 
   // ---- Fog ----------------------------------------------------------------------------
@@ -326,6 +343,8 @@ export function createTable(canvas) {
         if (Math.hypot(ahead.x - at.x, ahead.y - at.y) > 0.001) actor.want = Math.atan2(ahead.x - at.x, ahead.y - at.y);
       }
     }
+    // Fog closes over a foreign company step by step, not when its march ends.
+    if (unit.faction !== 'olundar' && !isVisible(state, Math.round(x), Math.round(y))) { delete actor.at; return; }
     let lunge = 0, swing = 0;
     if (strike) {
       const amount = amountOf(strike, time);

@@ -3324,7 +3324,7 @@ export function strikeModifiers(state, attacker, defender) {
   add('charge', chargeBonus(state, attacker));
   add('pincer', pincerBonus(state, attacker, defender));
   if (attacker.faction === 'olundar') {
-    if (hasLaurel(state, 'volleyDrill') && aDef.tags.includes('ranged') && !attacker.moved) add('volley drill', 2);
+    if (hasLaurel(state, 'volleyDrill') && aDef.tags.includes('ranged') && !attacker.moved && !attacker.marched) add('volley drill', 2);
     if (hasLaurel(state, 'crownbreakers') && (defender.captain || dDef.tags.includes('boss'))) add('crownbreakers', 2);
     if (hasLaurel(state, 'sunOiledBlades') && dDef.tags.includes('undead') && tileAt(state, defender.x, defender.y)?.terrain === 'blight') add('sun-oil', 2);
     if (defender.marked === state.turn) add('marked', 2);
@@ -3748,6 +3748,7 @@ function resolveUnitStrike(state, forecast, attackerId, defenderId) {
 function grantRout(unit) {
   if (unit.faction !== 'olundar' || unit.routed || unit.hp <= 0) return false;
   unit.routed = true;
+  if (unit.moved) unit.marched = true;
   unit.hasActed = false;
   unit.moved = false;
   unit.charge = 0;
@@ -4107,6 +4108,7 @@ export function useWarArt(state, unitId, targetId = null) {
     unit.y = forecast.wheel.y;
   }
   const scorched = [];
+  let rout = Boolean(result.rout);
   for (const hit of forecast.splash || []) {
     const other = state.units.find((u) => u.id === hit.id);
     if (!other) continue;
@@ -4117,9 +4119,10 @@ export function useWarArt(state, unitId, targetId = null) {
     if (state.units.includes(unit)) grantXp(state, unit, 2);
     if (other.faction === 'dead') claimSpoils(state, other.type);
     addMessage(state, `${other.name} burns in the firepot.`, 'good');
+    if (state.units.includes(unit) && grantRout(unit)) rout = true;
   }
   updateVisibility(state);
-  return { ...result, art: art.id, splash: scorched, reason: `${art.name}. ${forecast.note || ''}`.trim() };
+  return { ...result, rout, art: art.id, splash: scorched, reason: `${art.name}. ${forecast.note || ''}`.trim() };
 }
 
 function calculateBuildingDamage(state, attacker, building) {
@@ -4254,6 +4257,11 @@ export const ARMS_TIERS = [
   { name: 'Arms of the First Legion', cost: { wood: 60, iron: 40, gold: 48 } }
 ];
 export const ARMS_HP = 4;
+
+// What a company strikes with before ground, friends, and laurels: the number its card shows.
+export function attackOf(unit) {
+  return getUnitDef(unit).attack + unitRank(unit).attack + armsOf(unit) + (unit.bound || 0) + (unit.captain?.attack || 0);
+}
 
 export function armsOf(unit) {
   return unit?.arms || 0;
@@ -5111,7 +5119,7 @@ function runHomeWatch(state) {
 
 function runNonPlayerTurns(state) {
   runDeadwalkerTurn(state);
-  for (const factionId of ['dawn', 'veyr', 'mire']) runLivingAiTurn(state, factionId);
+  for (const factionId of ['dawn', 'veyr', 'mire']) if (state.status === 'playing') runLivingAiTurn(state, factionId);
 }
 
 function runDeadwalkerTurn(state) {
@@ -5123,6 +5131,8 @@ function runDeadwalkerTurn(state) {
   if (broken) {
     beginLastMarch(state);
     advanceLastMarch(state);
+    // The Portal went in the night: the war is over, and nobody strikes another blow.
+    if (state.status !== 'playing') return;
     if (state.deadwalker.lastMarch) advanceBarrowRaids(state);
   }
   if (!broken && state.turn >= pressure.startTurn && state.turn % pressure.thrallEvery === 0) spawnUndeadFrom(state, 'portal', 'boneThrall');
@@ -5294,7 +5304,7 @@ function advanceLastMarch(state) {
   const last = state.deadwalker?.lastMarch;
   const portal = state.buildings.find((b) => b.type === 'portal' && b.faction === 'dead');
   if (!last || !portal) return;
-  crumblePortal(state, portal);
+  if (state.turn > last.turn) crumblePortal(state, portal);
   if (state.status !== 'playing' || state.turn < last.next) return;
   const config = lastMarchConfigFor(state);
   const size = Math.min(config.cap, config.size + Math.floor(last.sent * config.growth));
@@ -5353,7 +5363,9 @@ function runVorgathCourtTurn(state, boss) {
     aiTryAttack(state, boss);
     return;
   }
-  const intruder = nearestLivingTarget(state, portal.x, portal.y, court);
+  // In the tight court he also answers whoever comes close enough to shoot him.
+  const intruder = nearestLivingTarget(state, portal.x, portal.y, court)
+    || (hasTrial(state, 'court') ? nearestLivingTarget(state, boss.x, boss.y, court + 1) : null);
   const goal = intruder ? { x: intruder.x, y: intruder.y } : (manhattan(boss.x, boss.y, portal.x, portal.y) > 2 ? portal : null);
   if (goal) {
     const def = getUnitDef(boss);
@@ -5363,9 +5375,13 @@ function runVorgathCourtTurn(state, boss) {
       .map((p) => ({ ...p, cost: Math.min(moveCostFor(state, boss, p.x, p.y, boss), def.move), dist: manhattan(p.x, p.y, goal.x, goal.y) }))
       .filter((p) => p.cost <= def.move)
       .sort((a, b) => (a.dist + a.cost * 0.2) - (b.dist + b.cost * 0.2));
-    if (options[0] && options[0].dist < manhattan(boss.x, boss.y, goal.x, goal.y)) {
-      boss.x = options[0].x;
-      boss.y = options[0].y;
+    const stepped = options[0] && options[0].dist < manhattan(boss.x, boss.y, goal.x, goal.y);
+    // Out of reach at the edge of his court, he falls back to the gate instead of standing to be shot.
+    const home = options.find((p) => manhattan(p.x, p.y, portal.x, portal.y) < manhattan(boss.x, boss.y, portal.x, portal.y));
+    const step = stepped ? options[0] : hasTrial(state, 'court') && intruder && manhattan(boss.x, boss.y, portal.x, portal.y) > 1 ? home : null;
+    if (step) {
+      boss.x = step.x;
+      boss.y = step.y;
       boss.hasActed = true;
     }
   }
@@ -6244,6 +6260,7 @@ function resetActions(state) {
     unit.moved = false;
     unit.charge = 0;
     delete unit.routed;
+    delete unit.marched;
     delete unit.pinned;
     delete unit.braced;
     delete unit.startX;
